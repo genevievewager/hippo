@@ -38,7 +38,18 @@
 
 **Pytest:** `8 passed in 0.37s` (`PYTEST_EXIT 0`) with RO modules loaded by path; RO **not** on `PYTHONPATH`.
 
-**sklearn 1.9 compat:** `secondary_metrics.fit_predict_logreg*` passes `multi_class=` (removed in sklearn≥1.8). `ro_modules._patch_logreg_sklearn19` drops that kwarg at load time when unsupported; RO file bytes unchanged (sha above).
+**sklearn 1.9 logistic settings (both reports must match):**
+
+| Item | Value |
+|------|--------|
+| Shared interpreter | `/home/gmwager/projects/hippo/.hippo/bin/python` (R2 Phase A/B launch scripts use this same binary) |
+| Installed sklearn | **1.9.1** (site-packages mtime 2026-09-30) |
+| RO file | `secondary_metrics.py` sha256 `06d5c854…` **unchanged on disk** |
+| Exact load-time patch | In `fit_predict_logreg` / `fit_predict_logreg_proba`, replace `LogisticRegression(max_iter=500, multi_class="multinomial", solver="lbfgs", random_state=0)` with `LogisticRegression(max_iter=500, solver="lbfgs", random_state=0)` when `multi_class` ∉ `inspect.signature(LogisticRegression).parameters`. Same kwargs otherwise. Bound names on `secondary_decode` updated too. |
+| Why | sklearn≥1.8 removed the `multi_class` kwarg; multinomial is the default for multiclass + `lbfgs`. |
+| Report 2 Phase B | Same venv / sklearn 1.9.1. As of this writing Phase B has **not** written `secondary_summary.json` under `hippo-r2v2/outputs` yet; when it does, it **must** apply the identical drop of `multi_class=` (or pin sklearn&lt;1.8). Do **not** leave R1 patched and R2 unpatched. |
+
+**Posthoc inputs (matched-sim units):** driver writes `figure_contract/{arrays,latents,predictions}.npz` (`save_figure_contract=True`), injects `X_counts` into `arrays.npz`, redirects RO `OUTPUT_ROOT` → unit dir for `models/…/gpfa`, aliases `models/gpfa`. Separate script: `python -m agents.report1_revision.run_posthoc`.
 
 ### Frozen-module identity detail (still true; not a rebase)
 

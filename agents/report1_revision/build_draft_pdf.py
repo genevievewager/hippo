@@ -143,6 +143,23 @@ def build_draft(
     shutil.copy2(frozen_src, frozen_copy)
 
     writer = PdfWriter()
+    _append_bytes(
+        writer,
+        _text_page(
+            "Report 1 revision — DRAFT (number audit pending)",
+            [
+                f"Assembled {today}.",
+                "",
+                "Status: draft, number audit pending.",
+                "Frozen N=5 figure set is appended unchanged; new Lab-matched",
+                "section + M1/M1B/M1C + result placeholders follow.",
+                "Session labels in new figures are anonymised (S01…Sn).",
+                "No draft-PDF self-hash is embedded in this file;",
+                "see SHA256SUMS beside this PDF.",
+            ],
+            f"Draft {today} · Report 1 revision · option 2",
+        ),
+    )
     _append_pdf(writer, frozen_copy)
 
     section_lines = [
@@ -169,6 +186,8 @@ def build_draft(
         "## Results placeholders follow",
         "M3 / M6 / M7 / M8 / MS5–MS8 pages are dated blanks until r1matched",
         "finishes and the number audit passes.",
+        "",
+        "Status: draft, number audit pending.",
     ]
     _append_bytes(
         writer,

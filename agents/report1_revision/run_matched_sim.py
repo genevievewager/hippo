@@ -263,8 +263,12 @@ def run_unit(
     )
 
     analyze_source = ro_analyze_source()
+    # Unique seed_index per (session, k) so model saves never collide across
+    # parallel workers (RO writes models under OUTPUT_ROOT/models/seed_*/…).
+    n_seed_slots = max(N_SUBSAMPLES * 16, int(session_index) * N_SUBSAMPLES + int(k) + 1)
+    unit_seed_index = int(session_index) * N_SUBSAMPLES + int(k)
     streams = derive_seed_streams(
-        MASTER_SEED, max(N_SUBSAMPLES, int(k) + 1), int(k),
+        MASTER_SEED, n_seed_slots, unit_seed_index,
         ["trajectory", "neural", "recording_noise", "sorting_errors", "methods"],
     )
     # Cap BLAS threads inside worker
@@ -277,20 +281,30 @@ def run_unit(
     cfg = dict(cfg)
     cfg["config_sha256"] = cfg_hash
 
+    # Redirect RO OUTPUT_ROOT → unit out_dir so GPFA/PCA/DM model.save lands
+    # beside the unit (needed for gpfa_causal posthoc; avoids cross-session clobber).
+    import sys
+    ro_qnr = sys.modules["agents.report1_revision._ro_quadrant_n5_run"]
+    prev_out = ro_qnr.OUTPUT_ROOT
+    ro_qnr.OUTPUT_ROOT = out_dir
     t_fit = time.perf_counter()
-    analyze_source(
-        cfg,
-        None,
-        "sorted",
-        streams,
-        seed_index=int(k),
-        bundle=bundle,
-        output_dir=out_dir,
-        method_keys=list(methods),
-        save_figure_contract=False,
-        save_latent_cache=True,
-    )
+    try:
+        analyze_source(
+            cfg,
+            None,
+            "sorted",
+            streams,
+            seed_index=unit_seed_index,
+            bundle=bundle,
+            output_dir=out_dir,
+            method_keys=list(methods),
+            save_figure_contract=True,
+            save_latent_cache=True,
+        )
+    finally:
+        ro_qnr.OUTPUT_ROOT = prev_out
     fit_s = time.perf_counter() - t_fit
+    _augment_figure_contract(out_dir, bundle, unit_seed_index)
 
     a13_status = {}
     for m in methods:
@@ -328,6 +342,52 @@ def run_unit(
         json.dumps(result, indent=2, default=str) + "\n"
     )
     return result
+
+
+def _augment_figure_contract(
+    out_dir: Path,
+    bundle: dict[str, Any],
+    unit_seed_index: int,
+) -> None:
+    """Add X_counts + unit-local gpfa model pointer for Report 2 posthoc.
+
+    RO ``_write_figure_contract`` (9730510 ``quadrant_n5_run.py:1013–1087``)
+    omits ``X_counts``; ``_score_gpfa_causal`` (``run_m3.py:557``) needs it
+    for matched-sim (cannot rebuild via lab ``build_segment_bundle``).
+    """
+    contract = out_dir / "figure_contract"
+    arrays_path = contract / "arrays.npz"
+    if arrays_path.is_file():
+        old = dict(np.load(arrays_path))
+        old["X_counts"] = np.asarray(bundle["X_counts"], dtype=np.float32)
+        old["unit_ids"] = np.asarray(bundle["unit_ids"], dtype=np.int32)
+        np.savez_compressed(arrays_path, **old)
+    # Symlink / record where GPFA params landed under redirected OUTPUT_ROOT
+    gpfa_src = out_dir / "models" / f"seed_{unit_seed_index}" / "sorted" / "gpfa"
+    gpfa_dst = out_dir / "models" / "gpfa"
+    meta = {
+        "unit_seed_index": int(unit_seed_index),
+        "gpfa_model_dir": str(gpfa_src) if gpfa_src.is_dir() else None,
+        "gpfa_alias": str(gpfa_dst),
+        "has_X_counts_in_arrays": bool(arrays_path.is_file()),
+        "figure_contract": str(contract) if contract.is_dir() else None,
+    }
+    if gpfa_src.is_dir():
+        gpfa_dst.parent.mkdir(parents=True, exist_ok=True)
+        if gpfa_dst.is_symlink() or gpfa_dst.exists():
+            if gpfa_dst.is_symlink() or gpfa_dst.is_file():
+                gpfa_dst.unlink()
+            else:
+                import shutil
+                shutil.rmtree(gpfa_dst)
+        try:
+            gpfa_dst.symlink_to(gpfa_src.resolve(), target_is_directory=True)
+        except OSError:
+            import shutil
+            shutil.copytree(gpfa_src, gpfa_dst)
+    (out_dir / "posthoc_inputs.json").write_text(
+        json.dumps(meta, indent=2) + "\n"
+    )
 
 
 def _run_secondaries(
