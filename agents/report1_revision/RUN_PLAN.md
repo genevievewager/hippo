@@ -236,16 +236,42 @@ caches under `outputs/report1_revision/lab_mec_sub/`.
 
 No extra fits — filter at aggregation.
 
-### 3.6 Figure mirror (planned — not implemented)
+### 3.6 Figure reorganisation (binding — 2026-10-18)
 
-Mirror Report 2 figures for the matched-sim column, plus sim-only panels:
+**Problem:** the long draft reprinted frozen N=5 and told two stories.
+**Rule:** do **not** reprint frozen N=5 figures; cite tag
+`quadrant-n5-figures-v1` (tidy tables under
+`outputs/quadrant_n5/figures/data/` feed **left** columns). New two-column
+builders are **new files** under `agents/report1_revision/` only; old
+`agents/quadrant_n5/figures/` builders stay under the byte-identical test.
+Do not touch `r1matched`.
 
-| Item | Status |
-|------|--------|
-| Fig 1B, 1C, 8, S10 (R2 counterparts) | planned |
-| Sim-only true-vs-recovered type | planned |
-| GT raster | planned |
-| Sorting vs GT | planned |
+#### Main body = story + 5 figures (two columns each)
+
+| Fig | Left: N=5 default sim | Right: lab-matched sim | Status |
+|-----|----------------------|------------------------|--------|
+| **1 design** | Arms, pipeline, population | Lab-vs-sim counts S01–S10, pipeline, §10 targets | **today** |
+| **2 validity** | Audit grid + A13 strips | Same, all targets, both arms | pending (fill as units complete; **k in caption**) |
+| **3 quadrant answer** | Position: per-unit dots + means, five contrasts + signs | Matched-sim column | pending |
+| **4 beyond position** | All targets on 1=chance; direct vs derived-from-decoded-xy / speed-from-trajectory; confusions | Same | pending |
+| **5 sim vs lab** | — | Matched sim vs lab MEC+SUB vs R2 v2 HF | pending (after lab row) |
+
+Palette / method order = Report 1. Identical panel layout left↔right.
+
+#### Supplement
+
+Mechanism, deployability, trajectories, centre-pull, **S5 behaviour (M1C)**,
+**S6 population (M1B)**, d-sweeps, A13 per target, speed sensitivity,
+class balance, containment sensitivity.
+
+#### Draft assembly rules
+
+- ONE **pending** page (table of missing panels + ETA) — not per-figure placeholders.
+- Target draft ≤ **8 pages** until results land.
+- Figure pages must embed raster images (`pdfimages -list` non-empty on those pages).
+- Place figures via PNG in the assembler (pypdf merge of matplotlib PDFs was blank).
+- Every results caption states completed subsample count **k**.
+- Ship copies under `hippo/reports/report1/` (gitignored).
 
 ---
 
