@@ -450,3 +450,69 @@ number audit **PASS 15/15**; ID/hash grep clean; SHA256SUMS refreshed
 | **DATA RULE** | No real session/animal IDs in chat, captions, tracked files — S01–S10 / A–F only |
 | **r1labhf** | Untouched |
 | **Figs 2–5/8 layout** | After Fig 6 ships |
+
+---
+
+## 13. Resume from here
+
+Say **“continue from §13”**. Do not touch `r2v2` / `r4a_ladder`. Do not kill or
+retune the three jobs below unless asked. DATA RULE: S01–S10 / A–F only in
+chat, captions, tracked files.
+
+### Machine snapshot (2026-10-19 ~15:44)
+
+`uptime` load ≈ **720 / 678 / 585**. `nproc` = 128.
+
+| tmux | workers | OMP/MKL/OPENBLAS | worker `nlwp` | Note |
+|------|---------|------------------|---------------|------|
+| **r1a13sec** | 6 | **= 1** (set) | **1** (parent 4) | Cap OK |
+| **r1n5sec** | 2 | **= 1** (set) | **1** (parent 4) | Cap OK |
+| **r1labhf** | 6 | **= 8** (set in launch bash) | **22** per worker | Env **is** set (not uncapped), but `nlwp` ≫ 8 — OpenMP/other pools beyond the BLAS cap; main load driver |
+
+Nothing was killed or restarted after this check.
+
+### Three tmux sessions
+
+| Session | Command (resumable) | Log | Produces | Progress @ §13 write |
+|---------|---------------------|-----|----------|----------------------|
+| **r1n5sec** | `python -u -m agents.report1_revision.run_n5_secondary --max-workers 2` (OMP=1); skip-if-done on `n5_secondary_complete.json` | `outputs/report1_revision/logs/n5sec_20261019.log` | `outputs/report1_revision/n5_sec/seed_*/sorted/` (latent_cache + secondaries + A13); tidy `aggregates/data_secondary_n5.csv` (`arm=n5`); frozen N=5 tidy SHA-guarded | **4/5** seeds complete; last seed in LDS |
+| **r1a13sec** | `python -u -m agents.report1_revision.run_a13_secondary --all-completed --max-workers 6` (OMP=1); skip-if-done | `outputs/report1_revision/logs/a13sec_20261019.log` | `a13_secondary.json` + `a13` inside each unit `secondary_summary.json` (100 matched units) | **43/100** units |
+| **r1labhf** | `python -m agents.report1_revision.run_labhf --max-workers 6` (OMP=8); RO adapter @ 9730510; MEC+SUB only | `outputs/report1_revision/logs/labhf_20261019.log` | `outputs/report1_revision/labhf/` (gitignored) | **0** `session_complete.json` yet (still decoding) |
+
+Matched `_derived` baselines already in `aggregates/data_secondary*.csv`.
+Matched pull/jump/latency tidy already written (`data_center_pull.csv`,
+`data_jump_rate.csv`, `data_latency.csv` — label latency as batch mean, not
+replay p99).
+
+### Exact next steps (in order)
+
+1. **Wait for `r1n5sec` exit** (`N5SEC_EXIT` in log; 5/5 `n5_secondary_complete.json`).
+   Confirm frozen tidy SHA baseline still matches
+   `draft/n5_tidy_sha_baseline.txt`.
+2. **Fig 6 + story point 9 (ship first)** — both arms:
+   - Tidy: merge/use `data_secondary_n5.csv` + matched `data_secondary.csv`.
+   - Fig 6 full page: a–d N=5, a′–d′ matched (1=chance slopes; direct vs
+     derived; confusions; HD polar positive control). Caption: N=5
+     population larger / entorhinal-dominated; descriptive comparison.
+   - Story point 9 “Beyond position”: both arms, per-target numbers,
+     direct vs derived, A13 (matched A13 from `r1a13sec` if finished;
+     else note pending and fill when 100/100).
+   - Report wall time + N=5 per-target numbers; rebuild draft; number
+     audit; ID grep; SHA256SUMS; ink fraction **inside figure bbox**.
+3. **Figs 2–5 and 8 layout** (after Fig 6 ships): fill page (no blank
+   under titles); R1-style matched panels; Fig 2 a′ mark 3 A13 fails +
+   secondary A13 when item 1 done; Fig 8 kNN + jumps; captions present
+   tense, both rows; denser ink on Figs 4–6/8.
+4. **Fig 7** only after **`r1labhf`** completes — sim vs lab MEC+SUB row.
+5. Commits: code + data-free docs only; dry-run list + ID grep first;
+   never commit `outputs/` or `reports/`.
+
+### Useful one-liners (read-only)
+
+```bash
+uptime
+tmux ls
+grep -E 'N5SEC_|seed_.* ok' outputs/report1_revision/logs/n5sec_20261019.log | tail
+grep -c ' ok ' outputs/report1_revision/logs/a13sec_20261019.log
+find outputs/report1_revision/labhf -name session_complete.json | wc -l
+```
