@@ -400,7 +400,7 @@ Artifact: `outputs/report1_revision/draft/STEP1_integrity.json`.
 | Check | Result |
 |-------|--------|
 | **a** files/parse/NaN/shared FP | **PASS** — 100/100 `unit_complete`, `secondary_summary`, `posthoc_inputs`, `figure_contract/*`; 0 parse/NaN; shared base/target/master_seed/sklearn=1.9.1/methods/latent_dims/selection_rule identical; 100 unique unit fingerprints (session+k by design) |
-| **b** A13 / d / counts | **FAIL** — position A13 fail **3** cells: `(1150_5112024_2rooms,k=0):gpfa`; `(1150_5112024_2rooms,k=5):lds,gpfa`. Secondary A13 **missing on 100/100** (not written into `secondary_summary`). d-cap **0** fails; plateau rule `phase3_per_fold_refit` on 100/100; MEC/SUB lab-target counts **0** mismatches |
+| **b** A13 / d / counts | **FAIL** — position A13 fail **3** cells: `(S06,k=0):gpfa`; `(S06,k=5):lds,gpfa`. Secondary A13 **missing on 100/100** (not written into `secondary_summary`). d-cap **0** fails; plateau rule `phase3_per_fold_refit` on 100/100; MEC/SUB lab-target counts **0** mismatches |
 | **c** r1matched wall | **13.77 h** — log birth `2026-10-18T11:13:47` → mtime `2026-10-19T00:59:41` (`run_20261018.log`). Use for §7 vs planning ~30 h @ ×6 |
 | **d** Report 2 clear | **PASS** — `pgrep` 0 matches for `real_quadrant\|run_m3\|phaseB`; tmux only idle `r2v2` |
 
