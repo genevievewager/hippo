@@ -264,10 +264,55 @@ def run_unit_posthoc(out_dir: Path) -> dict[str, Any]:
     return report
 
 
+def _unit_posthoc_done(ud: Path) -> bool:
+    rep = ud / "session_report_posthoc.json"
+    if not rep.is_file():
+        return False
+    try:
+        d = json.loads(rep.read_text())
+    except Exception:
+        return False
+    names = {
+        m.get("method")
+        for m in d.get("methods") or []
+        if m.get("status") == "ok"
+    }
+    return {"raw_smooth", "lds_smooth", "gpfa_causal"} <= names
+
+
+def _worker(ud: str) -> dict[str, Any]:
+    path = Path(ud)
+    try:
+        report = run_unit_posthoc(path)
+        names = [
+            m["method"] for m in report["methods"]
+            if m.get("status") == "ok"
+            and (
+                m["method"].endswith("_smooth")
+                or m["method"] == "gpfa_causal"
+            )
+        ]
+        return {
+            "session": path.parent.name,
+            "unit": path.name,
+            "ok": names,
+            "status": "ok",
+        }
+    except Exception as e:
+        return {
+            "session": path.parent.name,
+            "unit": path.name,
+            "ok": [],
+            "status": "fail",
+            "error": f"{type(e).__name__}: {e}",
+        }
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--unit-dir", type=Path, default=None)
     p.add_argument("--all-completed", action="store_true")
+    p.add_argument("--max-workers", type=int, default=6)
     args = p.parse_args(argv)
     if args.unit_dir:
         report = run_unit_posthoc(args.unit_dir)
@@ -277,21 +322,43 @@ def main(argv: list[str] | None = None) -> None:
                           "floor": report["floor_median_cm"]}, indent=2))
         return
     if args.all_completed:
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+
         units = sorted(OUT_ROOT.glob("*/subsample_*/unit_complete.json"))
+        todo: list[Path] = []
+        n_skip = 0
         for marker in units:
             ud = marker.parent
-            if (ud / "session_report_posthoc.json").is_file():
-                print(f"skip {ud.name} (done)")
+            if _unit_posthoc_done(ud):
+                n_skip += 1
+                print(f"skip {ud.parent.name}/{ud.name} (done)", flush=True)
                 continue
             if not (ud / "source_summary.json").is_file():
                 continue
-            report = run_unit_posthoc(ud)
-            names = [
-                m["method"] for m in report["methods"]
-                if m.get("status") == "ok"
-                and (m["method"].endswith("_smooth") or m["method"] == "gpfa_causal")
-            ]
-            print(ud.parent.name, ud.name, names)
+            todo.append(ud)
+        print(
+            f"POSTHOC_START n_todo={len(todo)} n_skip={n_skip} "
+            f"workers={args.max_workers}",
+            flush=True,
+        )
+        n_ok = n_fail = 0
+        with ProcessPoolExecutor(max_workers=max(1, int(args.max_workers))) as ex:
+            futs = {ex.submit(_worker, str(ud)): ud for ud in todo}
+            for fut in as_completed(futs):
+                row = fut.result()
+                if row["status"] == "ok":
+                    n_ok += 1
+                else:
+                    n_fail += 1
+                print(
+                    row["session"], row["unit"], row["status"],
+                    row.get("ok") or row.get("error"),
+                    flush=True,
+                )
+        print(
+            f"POSTHOC_EXIT n_ok={n_ok} n_fail={n_fail} n_skip={n_skip}",
+            flush=True,
+        )
         return
     p.error("pass --unit-dir or --all-completed")
 

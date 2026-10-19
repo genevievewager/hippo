@@ -236,42 +236,65 @@ caches under `outputs/report1_revision/lab_mec_sub/`.
 
 No extra fits — filter at aggregation.
 
-### 3.6 Figure reorganisation (binding — 2026-10-18)
+### 3.6 Figure plan v3 — layout correction (binding — 2026-10-18)
 
-**Problem:** the long draft reprinted frozen N=5 and told two stories.
-**Rule:** do **not** reprint frozen N=5 figures; cite tag
-`quadrant-n5-figures-v1` (tidy tables under
-`outputs/quadrant_n5/figures/data/` feed **left** columns). New two-column
-builders are **new files** under `agents/report1_revision/` only; old
-`agents/quadrant_n5/figures/` builders stay under the byte-identical test.
-Do not touch `r1matched`.
+**ONE article** combining the N=5 report and the lab-matched update.
+Cite tag `quadrant-n5-figures-v1`. Tidy tables under
+`/home/gmwager/projects/hippo/outputs/quadrant_n5/figures/data/` feed N=5
+panels via existing builders → `figures/n5_arm/` (**byte-identical test
+untouched**). Composition: `compose_v3.py`, `story_v3.py`, `captions.yaml`.
+Do **not** touch `r1matched`. Do **not** put figure-set sha256 `1b8c513f…`
+in the draft.
 
-#### Main body = story + 5 figures (two columns each)
+#### Story page
 
-| Fig | Left: N=5 default sim | Right: lab-matched sim | Status |
-|-----|----------------------|------------------------|--------|
-| **1 design** | Arms, pipeline, population | Lab-vs-sim counts S01–S10, pipeline, §10 targets | **today** |
-| **2 validity** | Audit grid + A13 strips | Same, all targets, both arms | pending (fill as units complete; **k in caption**) |
-| **3 quadrant answer** | Position: per-unit dots + means, five contrasts + signs | Matched-sim column | pending |
-| **4 beyond position** | All targets on 1=chance; direct vs derived-from-decoded-xy / speed-from-trajectory; confusions | Same | pending |
-| **5 sim vs lab** | — | Matched sim vs lab MEC+SUB vs R2 v2 HF | pending (after lab row) |
+Restore N=5 prose sections (The question / How we got to the answer /
+The answer numbered / In one sentence / What this does not show / Next
+experiment), full-page density/voice of `quadrant-n5-figures-v1`. Extend
+each section with the matched arm (what it tests, status `pending, k`,
+numbered slots for its numbers). **No** bullet notes or pre-registration
+boilerplate on this page (Methods/supplement).
 
-Palette / method order = Report 1. Identical panel layout left↔right.
+#### Figure pages (full width; no left/right split; no empty boxes)
 
-#### Supplement
+While matched decode results are pending, the N=5 figure fills the page
+width at original aspect; one status line under the title:
+`Lab-matched arm: pending, k = 0; panels a′–d′ will be added below`.
+When matched results arrive: two full-width rows (N=5 top, matched bottom,
+primed panel letters). Target **≥ 85%** of printable area used.
+**Fig 1** matched design panels (counts, cohort, target table) are the
+lower row **today**. **Fig 6** N=5 row is one line:
+`N=5 arm decoded position only`.
 
-Mechanism, deployability, trajectories, centre-pull, **S5 behaviour (M1C)**,
-**S6 population (M1B)**, d-sweeps, A13 per target, speed sensitivity,
-class balance, containment sensitivity.
+| Fig | N=5 row | Matched row |
+|-----|---------|-------------|
+| **1 Design** | quadrant, pipeline, population, trajectories | a′–d′ design (today) |
+| **2 Validity** | audit + A13 | pending |
+| **3 Quadrant answer** | dots, means, contrasts, signs | pending |
+| **4 Mechanism** | GT vs sorted; history vs dynamics | pending |
+| **5 Deployability** | latency p99; causal LDS vs GPFA | pending |
+| **6 Beyond position** | “position only” line | pending (§10) |
+| **7 Sim vs lab** | not a lab match (line) | pending |
+| **8 Trajectories** | centre-pull / jumps / traces | pending |
 
-#### Draft assembly rules
+#### Captions
 
-- ONE **pending** page (table of missing panels + ETA) — not per-figure placeholders.
-- Target draft ≤ **8 pages** until results land.
-- Figure pages must embed raster images (`pdfimages -list` non-empty on those pages).
-- Place figures via PNG in the assembler (pypdf merge of matplotlib PDFs was blank).
-- Every results caption states completed subsample count **k**.
-- Ship copies under `hippo/reports/report1/` (gitignored).
+Full article captions (120–250 words) under each figure from
+`captions.yaml`: bold one-sentence takeaway; lettered panels explained;
+n; selection rule for examples; key number ± and sign count; methods
+pointers once; matched-arm status line. Number audit checks every number
+in the YAML-filled text.
+
+#### SUPPLEMENT (after main)
+
+d-sweeps, A13 strips, trajectory grids, CDFs, behaviour, population/cell
+classes, speed sensitivity, class balance, containment; pre-registration.
+
+#### Verify
+
+Vector; Report 1 palette; lettered panels; no text overlap; figure-standard
+checks; `pdftotext` ID grep; `SHA256SUMS`; report page count and used-area
+fraction per page. Ship `hippo/reports/report1/`.
 
 ---
 
@@ -366,9 +389,33 @@ Never attach to or reuse any other tmux session.
 **OPEN under option 2 (2026-10-18).** Base stays `3eeec648…`. §10 targets loaded
 from RO @ `9730510` via `importlib`. Never rebase onto `9730510` for this arm.
 
-Remaining:
-1. M1 / M1C / M1B-lite figures + draft PDF (frozen N=5 + Lab-matched section + placeholders).  
-2. Driver + smoke test.  
-3. `tmux` `r1matched` only if smoke passes (else after 14:00).  
-4. When `report2-v2` is tagged: re-verify `secondary_targets.py` unchanged vs
-   `9730510`, and re-check frozen-module identity before any N=5 arm rerun.
+---
+
+## 12. Checkpoint log (post-matched)
+
+### STEP 1 — integrity (2026-10-19; read-only)
+
+Artifact: `outputs/report1_revision/draft/STEP1_integrity.json`.
+
+| Check | Result |
+|-------|--------|
+| **a** files/parse/NaN/shared FP | **PASS** — 100/100 `unit_complete`, `secondary_summary`, `posthoc_inputs`, `figure_contract/*`; 0 parse/NaN; shared base/target/master_seed/sklearn=1.9.1/methods/latent_dims/selection_rule identical; 100 unique unit fingerprints (session+k by design) |
+| **b** A13 / d / counts | **FAIL** — position A13 fail **3** cells: `(1150_5112024_2rooms,k=0):gpfa`; `(1150_5112024_2rooms,k=5):lds,gpfa`. Secondary A13 **missing on 100/100** (not written into `secondary_summary`). d-cap **0** fails; plateau rule `phase3_per_fold_refit` on 100/100; MEC/SUB lab-target counts **0** mismatches |
+| **c** r1matched wall | **13.77 h** — log birth `2026-10-18T11:13:47` → mtime `2026-10-19T00:59:41` (`run_20261018.log`). Use for §7 vs planning ~30 h @ ×6 |
+| **d** Report 2 clear | **PASS** — `pgrep` 0 matches for `real_quadrant\|run_m3\|phaseB`; tmux only idle `r2v2` |
+
+### STEP 2 — posthoc (`r1posthoc`)
+
+Pending launch after STEP 1 report.
+
+### STEP 3 — lab MEC+SUB (`r1labhf`)
+
+Pending; estimate from R2 Phase A wall_s ≈ 8319 s (~2.3 h) for 10 HF sessions; MEC+SUB-only should be ≤ that (fewer units than full HF allowlist).
+
+### STEP 4 — aggregation
+
+Pending (script commit before run).
+
+### STEP 5 — figures
+
+Pending (Fig 7 waits on `r1labhf`).

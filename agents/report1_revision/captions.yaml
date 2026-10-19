@@ -1,0 +1,191 @@
+# Full-article figure captions for Report 1 revision (figure plan v3).
+# Placeholders filled at build time from tidy-table numbers (BS.numbers)
+# and cohort_k_status. Target length 120–250 words after fill.
+# Number audit should check every numeric token against these sources.
+
+Fig1_design:
+  takeaway: "Same representation quadrant and causal pipeline on two simulation arms; N = 5 uses the frozen probe-track population, while the lab-matched arm subsamples to each session’s lab MEC+SUB counts."
+  panels_n5: "a–d"
+  panels_matched: "a′–d′"
+  matched_mode: design  # lower row present today
+  caption: >-
+    <b>{takeaway}</b>
+    <b>a</b>, Representation quadrant for the N = 5 arm: PCA (linear static),
+    diffusion map (nonlinear static), causal LDS (linear dynamic); the
+    nonlinear-dynamic cell is empty. Controls are raw counts, raw + 250 ms
+    history, and offline GPFA. <b>b</b>, N = 5 pipeline from simulated
+    hippocampal formation through Neuropixels degradation and sorting to
+    causal 250 ms / 50 ms counts, train-only representation fit, and shared
+    decoder. <b>c</b>, Recorded population on seed 0 (86 units; entorhinal-
+    dominated, no CA1/CA3 place cells). <b>d</b>, Example trajectories with
+    train (grey) and test (black) segments; test coverage differs by seed
+    ({tb_list} of 100 bins). <b>a′</b>, Same quadrant on the lab-matched arm.
+    <b>b′</b>, Matched pipeline: room-A matched sim (no 60/10 s re-trim),
+    subsample to lab MEC+SUB, shared E fits across §10 targets. <b>c′</b>,
+    Lab-required versus matched-sim unit yields for anonymised sessions
+    S01–S10 (n = 10 sessions). <b>d′</b>, Target table: primary (x, y);
+    secondaries wall, speed (250 ms position-derived), acceleration,
+    HD = movement_direction, movement_state; spatial_context off.
+    Methods: contiguous 80/20 split with 1 s purge; latent d, Ridge α and
+    kNN k by 5-fold contiguous inner CV. Tag {n5_tag}.
+    Matched-arm status: {matched_status_line}.
+
+Fig2_validity:
+  takeaway: "On the N = 5 arm the comparison is fair: audit checks pass and the time-shift null stays at chance except two marked cells."
+  panels_n5: "a–d"
+  panels_matched: "a′–d′"
+  matched_mode: pending
+  caption: >-
+    <b>{takeaway}</b>
+    <b>a</b>, {n_audit} audit checks per seed (tick pass; cross fail; dash
+    not applicable for CLI-frozen config). <b>b</b>, Time-shift null:
+    labels circularly shifted by 20 offsets (0.25–0.75 of the session);
+    each point is one seed’s median over shifts of (shifted-label error −
+    chance floor), where chance is predicting the training-mean position.
+    Values near or above zero mean no spurious alignment.
+    {a13_r}/{a13_n} Ridge and {a13_k}/{a13_n} kNN cells pass the −2 cm
+    line; failures are circled, marked unreliable and not re-thresholded.
+    {a13_note}
+    <b>c</b>, Held-out test versus inner-CV Ridge error on sorted spikes
+    (median test − CV = {cvgap:+.1f} cm). <b>d</b>, Offline versus
+    step-by-step causal replay; causal methods agree to ≤ {dm_a11:.1e} cm,
+    GPFA offline-only (†). n = 5 paired seeds. Methods (shared across
+    panels): causal window W = 250 ms updated every 50 ms; contiguous
+    80/20 train/test split with a 1 s purge gap; latent d, Ridge α and
+    kNN k chosen by 5-fold contiguous inner CV with purge gaps. When
+    filled, matched panels a′–d′ repeat the same layout per §10 target.
+    Matched-arm status: {matched_status_line}.
+
+Fig3_quadrant_answer:
+  takeaway: "Dynamics, not static nonlinear geometry, separates the quadrant for position on N = 5 (LDS below PCA in 5/5 seeds under Ridge)."
+  panels_n5: "a–c"
+  panels_matched: "a′–c′"
+  matched_mode: pending
+  caption: >-
+    <b>{takeaway}</b>
+    Median test error per seed (grey points; lines join the same seed) and
+    across-seed mean (coloured bar) for sorted spikes under <b>a</b>, Ridge
+    and <b>b</b>, kNN. Shaded band is chance across seeds
+    ({floor_lo:.1f}–{floor_hi:.1f} cm). Mean Ridge: PCA {mean_r_pca:.1f} cm,
+    LDS {mean_r_lds:.1f} cm; mean kNN: PCA {mean_k_pca:.1f} cm,
+    LDS {mean_k_lds:.1f} cm. <b>c</b>, Planned paired contrasts (first −
+    second term); filled Ridge, open kNN; vertical bars are means; right
+    column counts seeds with lower error on the first term. LDS − PCA Ridge
+    {r_lds_pca} ({r_lds_pca_k}/5); DM − PCA Ridge {r_dm_pca}
+    ({r_dm_pca_k}/5 favour DM); raw_lag − raw Ridge {r_raw_lag_raw}
+    ({r_raw_lag_raw_k}/5); LDS − raw_lag Ridge {r_lds_raw_lag}
+    ({r_lds_raw_lag_k}/5). Descriptive at N = 5: no p-values.
+    {knn_best_note} Methods: W = 250 ms / 50 ms; 80/20 contiguous split;
+    d, α, k by inner CV. Matched-arm status: {matched_status_line}.
+
+Fig4_mechanism:
+  takeaway: "Dynamics wins by surviving recording and sorting; the LDS state is read out nonlinearly."
+  panels_n5: "a–c"
+  panels_matched: "a′–c′"
+  matched_mode: pending
+  caption: >-
+    <b>{takeaway}</b>
+    <b>a</b>, kNN versus Ridge error for every method and seed (sorted
+    spikes). Static methods sit near the diagonal; LDS falls below it
+    (readout gain {gain_lds:.1f} cm versus {gain_pca:.1f} cm for PCA;
+    larger for LDS in {gain_k}/5). <b>b</b>, Ground-truth spikes (open)
+    versus degraded sorted spikes (filled), kNN; numbers above are mean
+    error increases from recording/sorting. All methods reach
+    {gt_k_lo:.1f}–{gt_k_hi:.1f} cm on ground truth; only dynamic methods
+    keep accuracy after sorting (PCA penalty {pen_k_pca:.0f} cm; DM
+    {pen_k_dm:.0f} cm; LDS {pen_k_lds:.0f} cm). <b>c</b>, Kalman gain
+    beyond history (LDS − raw_lag) near zero on ground truth and negative
+    on sorted spikes (Ridge {r_lds_raw_lag}, kNN {k_lds_raw_lag}).
+    n = 5 seeds. The matched row will show sorted-only panels with the
+    same three contrasts and primed letters. Methods pointers (once):
+    W = 250 ms / 50 ms; contiguous 80/20 split with purge; d, α, k by
+    contiguous inner CV. Tag {n5_tag}.
+    Matched-arm status: {matched_status_line}.
+
+Fig5_deployability:
+  takeaway: "Quadrant methods are realtime-cheap; causality costs a few centimetres relative to offline GPFA."
+  panels_n5: "a–e"
+  panels_matched: "a′–e′"
+  matched_mode: pending
+  caption: >-
+    <b>{takeaway}</b>
+    <b>a</b>, Transform cost per 50 ms update in causal replay (dot median;
+    tick p99). PCA, DM and LDS stay under {lat_cap:.2f} ms; Isomap p99 up
+    to {iso_p99:.0f} ms and over budget on up to {iso_ob_pct:.1f}% of steps.
+    <b>b</b>, Causal LDS versus offline GPFA (Ridge {r_lds_gpfa}, kNN
+    {k_lds_gpfa}). <b>c</b>, Selected latent d by inner CV (filled sorted;
+    open ground truth); d = 20 in {d20}/{dn} cases. {d_story}
+    <b>d</b>, Learning curves (Ridge, sorted) at 25%, 50%, 100% of the
+    training block; mean ± s.e.m.; LDS beat raw_lag in
+    {lc_lds_rawlag_50}/5 seeds at 50%. <b>e</b>, Seed spread tracks test
+    path coverage (Pearson r = {r_tb_raw:.2f}, {r_tb_pca:.2f},
+    {r_tb_lds:.2f} for raw, PCA, LDS). n = 5 seeds.
+    Matched-arm status: {matched_status_line}.
+
+Fig6_beyond_position:
+  takeaway: "Multi-target decoding is registered only on the lab-matched arm; the N = 5 experiment decoded position alone."
+  panels_n5: "line"
+  panels_matched: "a′–d′"
+  matched_mode: pending
+  caption: >-
+    <b>{takeaway}</b>
+    The N = 5 row is a single statement — that arm decoded position only
+    (no secondary-target grid on the frozen experiment). When filled,
+    lab-matched panels a′–d′ will show every §10 target on a common
+    1 = chance vertical scale: wall distance, speed (250 ms
+    position-derived), acceleration, head direction labelled as
+    movement_direction, and movement_state. Direct decoders will sit
+    beside derived controls (targets reconstructed from decoded (x, y)
+    or from the decoded speed trajectory) and confusion matrices for
+    categorical targets. Bars or points will be session means with
+    across-session SD where defined; sign counts will use k/10 sessions
+    at the completed subsample. Primary position remains the link to
+    Figs 3–5 and 8. Methods pointers match the rest of the article
+    (W = 250 ms / 50 ms; contiguous train/test with purge; representation
+    d and decoder hyperparameters by contiguous inner CV; shared E fits
+    across targets on the matched arm). n will be sessions × completed
+    subsample k. Matched-arm status: {matched_status_line}.
+
+Fig7_sim_vs_lab:
+  takeaway: "Sim-versus-lab comparisons use the unit-count-matched arm, not the default N = 5 population."
+  panels_n5: "line"
+  panels_matched: "a′–c′"
+  matched_mode: pending
+  caption: >-
+    <b>{takeaway}</b>
+    The upper row is a single caution: default N = 5 is not
+    unit-count-matched to lab and must not be read as a sim↔lab contrast
+    (cite tag {n5_tag} for the position story only). The lower row, when
+    filled, will place three columns on the same axes: (i) lab-matched
+    simulation after MEC+SUB subsample, (ii) lab MEC+SUB recompute on the
+    same sessions, and (iii) the Report 2 v2 high-fidelity published row.
+    Expected panels cover primary position error by method (mean ± SD
+    across sessions at completed k), a secondary-target summary on the
+    1 = chance scale, and a short note on path-containment sensitivity
+    (full cohort versus dropping the two known failures). Session labels
+    remain anonymised (S01–S10). Methods: matched-sim configuration as in
+    Fig. 1a′–d′; lab row uses the same ObservationConfig window and split
+    rules as the matched sim. Numbers will be session means ± SD at the
+    completed subsample k with sign counts k_sign/10. Matched-arm status:
+    {matched_status_line}.
+
+Fig8_trajectories:
+  takeaway: "Example decoded paths show centre-pull under Ridge and discontinuous jumps under kNN; the illustrated seed is typical, not best-case."
+  panels_n5: "a–d"
+  panels_matched: "a′–d′"
+  matched_mode: pending
+  caption: >-
+    <b>{takeaway}</b>
+    Sorted spikes. The seed is the one whose LDS − PCA Ridge difference is
+    closest to the across-seed median; the window is the first 60 s of the
+    test segment (both rules fixed, no picking). <b>a</b>, Arena view
+    (rows Ridge/kNN; columns PCA/DM/LDS): true path black 0.8 pt; decoded
+    dots quadrant-coloured (size 1.5, α = 0.35); open circle = start; each
+    panel shows that window’s median error. <b>b</b>, x(t) and y(t) with
+    PCA, DM and LDS overlaid (Ridge; kNN inset). <b>c</b>, Euclidean error
+    with a 2 s rolling median; dashed grey = chance. <b>d</b>, Window
+    medians for PCA, DM and LDS in all five seeds (filled = the seed
+    shown), so the example is typical rather than best-case. Companion
+    centre-pull slopes and jump-rate fractions are summarised in the story.
+    n = 5 seeds. Methods: W = 250 ms / 50 ms; contiguous split; d by inner
+    CV. Matched-arm status: {matched_status_line}.
