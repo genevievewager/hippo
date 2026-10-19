@@ -163,6 +163,18 @@ def numbers(data_dir: str) -> dict:
 
     plateau = meta.get("plateau") or {}
 
+    # Fig5a: Ridge LDS - GPFA-off sign count over animals (must match panel)
+    lds_gpfa_k = lds_gpfa_n = None
+    try:
+        wide = E[E.rep.isin(["lds", "gpfa"])].pivot_table(
+            index="seed", columns="rep", values="ridge_norm", aggfunc="mean")
+        if {"lds", "gpfa"} <= set(wide.columns):
+            dv = (wide["lds"] - wide["gpfa"]).dropna()
+            lds_gpfa_n = int(len(dv))
+            lds_gpfa_k = int((dv > 0).sum())  # LDS higher error
+    except Exception:
+        pass
+
     # Fig5c: Pearson r (coverage vs Ridge normalized) for legend
     coverage_r = {}
     if "coverage" in F.columns:
@@ -191,6 +203,7 @@ def numbers(data_dir: str) -> dict:
             "chance floor)."
         ),
         path_containment_failures=list(meta.get("path_containment_failures") or []),
+        lds_gpfa_k=lds_gpfa_k, lds_gpfa_n=lds_gpfa_n,
     )
 
 
@@ -428,7 +441,7 @@ def legends(n):
         "Figure 5 | Causality cost, selected d, and coverage.",
         f"<b>a</b>, Cost of causality: offline GPFA, causal GPFA (Ridge only), and LDS. "
         f"The clean comparison is Ridge LDS - GPFA-off = {_fmt_n(lds_minus_gpfa)} "
-        f"(3/{n['n_ani']} higher). LDS kNN is scored at the Ridge-selected d (often d = 80, "
+        f"({n.get('lds_gpfa_k', '?')}/{n.get('lds_gpfa_n', n['n_ani'])} higher). LDS kNN is scored at the Ridge-selected d (often d = 80, "
         f"where kNN error rises; see S1 and Fig. 3b open diamonds) while GPFA is on d &lt;= 20, "
         f"so the kNN gap ({_fmt_n(knn_lds_gpfa)}) mixes causality with d choice; open diamonds "
         f"on LDS = kNN-best d (descriptive, chosen on test). GPFA-c has no kNN run. "

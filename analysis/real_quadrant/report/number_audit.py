@@ -40,7 +40,13 @@ def audit(data_dir: Path) -> list[str]:
             )
 
     # Grid20 gold: dm_smooth - pca_smooth must match frozen report2_contrasts
-    if R2_JSON.is_file():
+    # (v1 only — Report 2 v2 has its own HF-only cohort / contrasts).
+    meta_p = data_dir / "data_meta.json"
+    is_v2 = False
+    if meta_p.is_file():
+        import json as _json
+        is_v2 = _json.loads(meta_p.read_text()).get("report_version") == "v2"
+    if R2_JSON.is_file() and not is_v2:
         r2 = json.loads(R2_JSON.read_text())
         gold = None
         for c in r2.get("primary_contrasts_grid20") or []:

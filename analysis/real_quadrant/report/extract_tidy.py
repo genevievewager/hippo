@@ -22,6 +22,19 @@ REPO = Path(__file__).resolve().parents[3]
 M3 = REPO / "outputs" / "real_quadrant" / "m3"
 ROOM = M3 / "room_A"
 
+
+def configure_m3_root(m3_root: Path | str | None = None) -> None:
+    """Re-point frozen M3 artifacts (v1 ``m3`` or v2 ``m3_v2``). Never writes."""
+    global M3, ROOM
+    if m3_root is None:
+        return
+    M3 = Path(m3_root)
+    if not M3.is_absolute():
+        M3 = REPO / M3
+    ROOM = M3 / "room_A"
+    if not ROOM.is_dir():
+        raise FileNotFoundError(f"ROOM missing: {ROOM}")
+
 REPS_REAL = [
     "raw", "raw_smooth", "raw_lag",
     "pca", "pca_smooth", "dm", "dm_smooth",
@@ -929,6 +942,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--anon", action="store_true")
+    ap.add_argument(
+        "--m3-root", type=Path, default=None,
+        help="Frozen M3 dir (default: outputs/real_quadrant/m3). Use m3_v2 for Report 2 v2.",
+    )
     a = ap.parse_args()
+    configure_m3_root(a.m3_root)
     meta = write_all(a.out, anon=a.anon)
     print("wrote", a.out, "n_animals", meta["n_animals"], "example", meta["example_session"])

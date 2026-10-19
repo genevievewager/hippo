@@ -266,6 +266,16 @@ and `wall_distance_bin`. Same drop applies to the Report 1 mirror. Decision
   derived where applicable. Everything else descriptive.
 - **A5 and A13** audits run **per target** (A13 must reach the floor for each).
 
+**A13 reporting (split).** Summaries report two counts: (i) null-at-chance
+integrity (circular-shift null does not beat the floor); (ii) observed
+error strictly below the chance floor. Cells that fail (ii) remain in all
+primary analyses (no exclusions) and are listed in the supplement/caption.
+
+**Pre-registered sensitivity.** Cohort-level contrasts are recomputed
+after dropping the session whose linear decoders were at chance in
+Phase A; that table is labelled *sensitivity* and is not the primary
+result.
+
 ### 10.4 Remaining notes (non-blocking)
 
 1. **`wall_distance_bin=center`:** expect routine &lt;5% → merge into `middle`

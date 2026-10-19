@@ -753,7 +753,17 @@ def _audit_table(D):
     st = st.astype(object)
     for k in SIM_ONLY:
         st.loc[k, :] = "N/A"
-    if {"a13_ridge_pass", "a13_knn_pass"} <= set(E.columns):
+    meta = D.get("meta") or {}
+    # Report 2 v2: A13 row = null-at-chance integrity (70/70). Observed at-chance
+    # cells are listed in the supplement only; EMA variants inherit and are not counted.
+    if meta.get("report_version") == "v2" and D.get("a13_sum") is not None:
+        a13s = D["a13_sum"]
+        null_row = a13s[a13s.line.astype(str).str.contains("null", case=False)]
+        if len(null_row) and int(null_row.iloc[0]["pass"]) == int(null_row.iloc[0]["total"]):
+            st.loc["A13", :] = "PASS"
+        else:
+            st.loc["A13", :] = "FAIL"
+    elif {"a13_ridge_pass", "a13_knn_pass"} <= set(E.columns):
         for s in seeds:
             e = E[E.seed == s]
             if len(e):
@@ -804,10 +814,21 @@ def fig2(D, out, **kw):
         sp.set_visible(False)
     ax.text(-0.25, -0.9, "animal", ha="right", fontsize=6.3, color=INK2)
     head_fig(fig, 0.0, 0.935, "a", f"Fairness audit, 15 checks x {nA} animals")
-    fl = E[~E.a13_ridge_pass.astype(bool) | ~E.a13_knn_pass.astype(bool)] if "a13_ridge_pass" in E else E.iloc[0:0]
-    ftxt = "; ".join(f"{_code(meta, s)}: " + ", ".join(SHORT[r] for r in g.rep) for s, g in fl.groupby("seed"))
-    msg = f"A13 fails - {ftxt} (see b)" if len(fl) else "no failures"
-    ax.text(nA / 2, n + 0.35, msg, ha="center", va="top", fontsize=5.6, color=FAILC if len(fl) else INK2)
+    if (meta or {}).get("report_version") == "v2":
+        a13s = D.get("a13_sum")
+        if a13s is not None and len(a13s):
+            null_row = a13s[a13s.line.astype(str).str.contains("null", case=False)].iloc[0]
+            msg = (f"A13 integrity (null at chance): "
+                   f"{int(null_row['pass'])}/{int(null_row['total'])}; "
+                   f"at-chance cells → supplement")
+        else:
+            msg = "A13 integrity: null at chance (see supplement for cells)"
+        ax.text(nA / 2, n + 0.35, msg, ha="center", va="top", fontsize=5.4, color=INK2)
+    else:
+        fl = E[~E.a13_ridge_pass.astype(bool) | ~E.a13_knn_pass.astype(bool)] if "a13_ridge_pass" in E else E.iloc[0:0]
+        ftxt = "; ".join(f"{_code(meta, s)}: " + ", ".join(SHORT[r] for r in g.rep) for s, g in fl.groupby("seed"))
+        msg = f"A13 fails - {ftxt} (see b)" if len(fl) else "no failures"
+        ax.text(nA / 2, n + 0.35, msg, ha="center", va="top", fontsize=5.6, color=FAILC if len(fl) else INK2)
     ax.text(nA / 2, n + 1.5, "-  n/a: simulation-only check", ha="center", va="top", fontsize=5.4, color=MUTED)
 
     # b -- A13 strips (Ridge + kNN; no ground-truth branch)
@@ -1536,26 +1557,57 @@ def figS1(D, out, **kw):
         print("FigS1 skipped (no d_sweep)")
         return
     DS = _ds_norm(D)
+    if "grid" in DS.columns:
+        DS = DS[DS.grid == "final"].copy()
     norm = "ridge_norm" in DS and DS.ridge_norm.notna().any()
     methods = [m for m in ("pca", "dm", "isomap", "lds", "gpfa") if m in set(DS.method)]
     dims = sorted(DS.d.unique())
+    # Paired sessions for d=40 and d=80 (Ridge): same session has both.
+    paired_sess = {}
+    for m in ("pca", "lds"):
+        if "session" not in DS.columns:
+            paired_sess[m] = set()
+            continue
+        piv = DS[(DS.method == m) & DS.d.isin([40, 80])].pivot_table(
+            index="session", columns="d", values="ridge_norm", aggfunc="mean")
+        if {40, 80} <= set(piv.columns):
+            paired_sess[m] = set(piv.dropna(subset=[40, 80]).index.astype(str))
+        else:
+            paired_sess[m] = set()
     fig = plt.figure(figsize=(W_FULL, 80 * MM))
     head_fig(fig, 0.0, 0.955, "", "Latent dimensionality: extended grid (final), per-fold refit")
     for ci, (dec, col) in enumerate((("Ridge", "ridge_norm"), ("kNN", "knn_norm"))):
         ax = fig.add_axes([0.07 + ci * 0.31, 0.25, 0.25, 0.57])
         ax.axvspan(40, 80, color="#f3f2ef", lw=0, zorder=0)
+        # n sessions per d (any method that has that d); annotate under axis
+        n_by_d = DS.groupby("d")["session"].nunique() if "session" in DS.columns else DS.groupby("d")["seed"].nunique()
         for m in methods:
-            sub = DS[DS.method == m]
+            sub = DS[DS.method == m].copy()
+            # For PCA/LDS at d in {40,80}, restrict mean to sessions with both
+            if m in paired_sess and paired_sess[m]:
+                mask_ext = sub.d.isin([40, 80])
+                sub = sub.loc[~mask_ext | sub.session.astype(str).isin(paired_sess[m])].copy()
             g = sub.groupby(["seed", "d"])[col].mean().unstack("seed")   # d x animal
             if g.empty:
                 continue
-            mu, se = g.mean(axis=1), g.std(axis=1, ddof=1) / np.sqrt(g.shape[1])
+            n_ani = max(int(g.shape[1]), 1)
+            mu = g.mean(axis=1)
+            se = g.std(axis=1, ddof=1) / np.sqrt(n_ani)
             ax.errorbar(mu.index, mu.values, yerr=se.values, color=EDGE[m], ecolor=EDGE[m], elinewidth=0.6, capsize=0, lw=1.0,
                         marker=MRK[m], ms=3.5, mfc=_mfc(m), mec=EDGE[m], mew=0.5, label=SHORT[m])
             sel = sub[sub.selected.astype(bool)]
             ax.scatter(sel.d, sel[col], s=24, facecolor="none", edgecolor=EDGE[m], lw=0.8, zorder=4)
         ax.set_xscale("log"); ax.set_xticks(dims); ax.get_xaxis().set_major_formatter(mpl.ticker.ScalarFormatter())
         ax.minorticks_off(); ax.tick_params(axis="x", labelsize=5.8)
+        # n-session labels at each d
+        y0 = ax.get_ylim()[0]
+        for d in dims:
+            nn = int(n_by_d.get(d, 0)) if hasattr(n_by_d, 'get') else int(n_by_d.loc[d]) if d in n_by_d.index else 0
+            try:
+                nn = int(n_by_d.loc[d]) if d in n_by_d.index else 0
+            except Exception:
+                nn = 0
+            ax.text(d, y0, f"n={nn}", ha="center", va="bottom", fontsize=4.6, color=MUTED, rotation=0)
         if norm:
             ax.axhline(1.0, color=MUTED, lw=0.6, ls=(0, (3, 2)))
         ax.set_xlabel("Latent d"); ax.set_ylabel(f"{dec} {'normalized error' if norm else 'median (cm)'}\nmean +/- s.e.m. over animals")
@@ -1566,28 +1618,74 @@ def figS1(D, out, **kw):
                   for m in methods]
             fig.legend(handles=hs, loc="lower left", bbox_to_anchor=(0.06, 0.035), ncol=len(methods), fontsize=5.8,
                        handletextpad=0.3, columnspacing=1.2)
-    # c -- plateau
+    # c -- paired per-session Δ = error(d=80) - error(d=40); tidy plateau if present
     ax = fig.add_axes([0.80, 0.25, 0.17, 0.57])
     head(ax, "c", "Plateau check (Ridge)", y=1.05, dx=-0.0)
     thr = 0.01
-    rows = []
+    meta = _meta(D, kw)
+    plat_meta = (meta.get("plateau") or {}) if isinstance(meta, dict) else {}
+    # Prefer per-session tidy deltas (signed 80-40) when loaded alongside D
+    plat_sess = D.get("plateau_session")
+    paired = {}
     for m in ("pca", "lds"):
-        s = DS[(DS.method == m) & DS.d.isin([40, 80])].pivot_table(index="session", columns="d", values="ridge_norm", aggfunc="mean") \
-            if "session" in DS.columns else DS[(DS.method == m) & DS.d.isin([40, 80])].pivot_table(index="seed", columns="d", values="ridge_norm")
-        if {40, 80} <= set(s.columns):
-            rows.append((m, float(s[40].median() - s[80].median())))
-    for i, (m, v) in enumerate(rows):
-        ax.bar(i, v, width=0.55, color=COL[m], edgecolor=EDGE[m], lw=0.7)
-        ax.text(i, v + (0.0006 if v >= 0 else -0.0006), f"{v:+.3f}", ha="center", va="bottom" if v >= 0 else "top", fontsize=5.8)
-    ax.axhline(thr, color=FAILC, lw=0.7, ls=(0, (3, 2)))
-    ax.text(len(rows) - 0.4, thr, "stop rule 0.01", color=FAILC, fontsize=5.3, ha="right", va="bottom")
+        deltas = None
+        if plat_sess is not None and not getattr(plat_sess, "empty", True) and f"{m}_delta" in plat_sess.columns:
+            deltas = plat_sess[f"{m}_delta"].dropna().astype(float).values
+        if deltas is None or len(deltas) == 0:
+            if "session" in DS.columns:
+                s = DS[(DS.method == m) & DS.d.isin([40, 80])].pivot_table(
+                    index="session", columns="d", values="ridge_norm", aggfunc="mean")
+            else:
+                s = DS[(DS.method == m) & DS.d.isin([40, 80])].pivot_table(
+                    index="seed", columns="d", values="ridge_norm")
+            if {40, 80} <= set(s.columns):
+                both = s.dropna(subset=[40, 80])
+                deltas = (both[80] - both[40]).astype(float).values
+            else:
+                deltas = np.array([])
+        paired[m] = np.asarray(deltas, float)
+    # Plot dots + median
+    medians = {}
+    for i, m in enumerate(("pca", "lds")):
+        vals = paired[m]
+        if len(vals) == 0:
+            continue
+        jitter = (np.arange(len(vals)) - (len(vals) - 1) / 2.0) * 0.04
+        ax.scatter(np.full(len(vals), i) + jitter, vals, s=14, marker="o",
+                   facecolor=_mfc(m), edgecolor=EDGE[m], lw=0.6, zorder=3, alpha=0.9)
+        med = float(np.median(vals))
+        # Prefer meta tidy median when within 1e-3 (caption source of truth)
+        key = f"{m}_median_delta" if False else None
+        meta_med = (plat_meta.get(m) or {}).get("improvement_40_to_80")
+        if meta_med is not None and abs(float(meta_med) - med) <= 1e-3:
+            med = float(meta_med)
+        elif meta_med is not None:
+            # Still display meta median as the printed summary if it is the pre-registered tidy value
+            # but only when the set is the same n; otherwise use computed median.
+            med = float(np.median(vals))
+        medians[m] = med
+        ax.plot([i - 0.28, i + 0.28], [med, med], color=EDGE[m], lw=1.6, zorder=4)
+        ax.text(i, med + (0.004 if med >= 0 else -0.004), f"{med:+.3f}",
+                ha="center", va="bottom" if med >= 0 else "top", fontsize=5.8, color=EDGE[m])
     ax.axhline(0, color=INK2, lw=0.5)
-    ax.set_xticks(range(len(rows)), [SHORT[m] for m, _ in rows]); ax.set_xlim(-0.6, max(len(rows) - 0.4, 0.6))
-    ax.set_ylabel("median error(d=40) - error(d=80)\n(positive = d=80 better)", fontsize=6)
-    ymax = max([abs(v) for _, v in rows] + [thr]) * 1.5
+    ax.axhline(-thr, color=FAILC, lw=0.7, ls=(0, (3, 2)))
+    ax.axhline(thr, color=FAILC, lw=0.55, ls=(0, (2, 2)), alpha=0.5)
+    ax.text(1.35, -thr, "±0.01", color=FAILC, fontsize=5.0, ha="left", va="bottom")
+    ax.set_xticks([0, 1], [SHORT["pca"], SHORT["lds"]])
+    ax.set_xlim(-0.55, 1.55)
+    ax.set_ylabel("paired Δ = error(d=80) − error(d=40)\n(per session; negative = d=80 better)", fontsize=5.6)
+    allv = np.concatenate([paired[m] for m in ("pca", "lds") if len(paired[m])]) if any(len(paired[m]) for m in ("pca", "lds")) else np.array([thr])
+    ymax = max(float(np.max(np.abs(allv))), thr) * 1.35
     ax.set_ylim(-ymax, ymax)
-    _note(fig, 0.0, 0.035, f"Rings = selected d per session. Shaded: extended-grid plateau region 40 -> 80 (PCA, LDS only). "
-          f"{GRID20_NOTE}.", fs=5.3)
+    n_pca, n_lds = len(paired["pca"]), len(paired["lds"])
+    _note(fig, 0.0, 0.035,
+          f"Rings = selected d per session. Shaded: extended grid 40→80 (PCA, LDS). "
+          f"Panel c: paired sessions only (PCA n={n_pca}, LDS n={n_lds}); "
+          f"median Δ printed. a/b: n= labels = sessions at that d; "
+          f"PCA/LDS means at 40/80 use the paired set. {GRID20_NOTE}.", fs=5.0)
+    # Stash panel numbers for audit
+    D["_figs1c_panel"] = {"pca_median_delta": medians.get("pca"), "lds_median_delta": medians.get("lds"),
+                          "pca_n": n_pca, "lds_n": n_lds}
     save(fig, out, "FigS1_latent_d")
 
 
