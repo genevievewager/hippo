@@ -443,9 +443,10 @@ number audit **PASS 15/15**; ID/hash grep clean; SHA256SUMS refreshed
 
 | Item | Status |
 |------|--------|
-| **Secondary A13** | `tmux r1a13sec` running — `run_a13_secondary` 6 workers, OMP=1; skip-if-done; log `logs/a13sec_20261019.log` |
-| **Derived baselines** | `_derived` reps in `data_secondary*.csv` (wall, wall_bin, move, speed) |
-| **Pull / jump / latency** | `extract_matched_diag.py` → `data_center_pull.csv`, `data_jump_rate.csv`, `data_latency.csv` (batch mean ms, not replay p99) |
-| **Story** | Hand rewrite; k=10 / n=10/6 once in header; per-point matched numbers |
-| **Figures** | R1-style matched panels; Fig 6 full-page; Fig 7 thin pending; ink_frac_figure_bbox in page_stats |
+| **PRIORITY 0 N=5 §10** | `tmux r1n5sec` launched 2026-10-19 ~13:50 — `run_n5_secondary` **2 workers**, OMP=1; live N=5 read-only; writes `n5_sec/` only; archive SHA256SUMS OK; frozen tidy SHA baseline guarded; log `logs/n5sec_20261019.log`. Fig 6 + story §9 ship when this exits. |
+| **Secondary A13 (matched)** | `tmux r1a13sec` — 6 workers OMP=1; ~6/100 units done (~27 min/unit); log `logs/a13sec_20261019.log` |
+| **Derived baselines** | `_derived` reps in matched `data_secondary*.csv` (wall, wall_bin, move, speed) |
+| **Pull / jump / latency** | `extract_matched_diag.py` → batch mean ms (label: not causal-replay p99) |
+| **DATA RULE** | No real session/animal IDs in chat, captions, tracked files — S01–S10 / A–F only |
 | **r1labhf** | Untouched |
+| **Figs 2–5/8 layout** | After Fig 6 ships |
