@@ -10,6 +10,7 @@ Do not launch until extend-d finishes and this module has been reviewed.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
 import os
 import time
@@ -370,6 +371,36 @@ def run_session_phase_b(
     return results
 
 
+def _phase_b_job(sel: dict[str, Any]) -> dict[str, Any]:
+    """Worker entry: one session → phaseB result row (picklable)."""
+    session = sel["session"]
+    bridge = bool(sel.get("bridge", False))
+    t0 = time.perf_counter()
+    print(f"Phase B start {session} bridge={bridge}", flush=True)
+    try:
+        rec = run_session_phase_b(session, bridge=bridge)
+        ok = True
+        err = None
+    except Exception as exc:
+        ok = False
+        err = f"{type(exc).__name__}: {exc}"
+        rec = {"session": session, "error": err}
+    wall = time.perf_counter() - t0
+    print(
+        f"PROGRESS phaseB session={session} ok={ok} wall_s={wall:.1f}",
+        flush=True,
+    )
+    return {
+        "ok": ok,
+        "session": session,
+        "bridge": bridge,
+        "error": err,
+        "wall_s": wall,
+        "git_sha_phaseB": _git_sha(),
+        "git_sha_phaseA_latents": (rec or {}).get("git_sha_phaseA_latents"),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session", type=str, default=None)
@@ -378,6 +409,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bridge", action="store_true",
                         help="Include v1-only bridge sessions.")
     parser.add_argument("--max-workers", type=int, default=1)
+    parser.add_argument("--preflight-only", action="store_true",
+                        help="Print config/shas/cohort and exit (no decode).")
     args = parser.parse_args(argv)
 
     require_clean_git_for_real_data()
@@ -385,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"PHASE_A_ROOT={PHASE_A_ROOT.resolve()}", flush=True)
     print(f"PHASE_B_ROOT={PHASE_B_ROOT.resolve()}", flush=True)
     print(f"EMA_TAUS_S={list(EMA_TAUS_S)}", flush=True)
+    print(f"git_sha_phaseB={_git_sha()}", flush=True)
 
     cohort = _load_v2_cohort(include_bridge=bool(args.bridge))
     selected = list(cohort["selected_sessions"])
@@ -399,39 +433,64 @@ def main(argv: list[str] | None = None) -> int:
     elif args.smoke:
         selected = selected[:1]
 
-    t0 = time.perf_counter()
-    results = []
+    # Confirm extended latent grids exist (read-only)
     for sel in selected:
-        session = sel["session"]
+        sess = sel["session"]
         bridge = bool(sel.get("bridge", False))
-        print(f"Phase B start {session} bridge={bridge}", flush=True)
-        try:
-            rec = run_session_phase_b(session, bridge=bridge)
-            ok = True
-            err = None
-        except Exception as exc:
-            ok = False
-            err = f"{type(exc).__name__}: {exc}"
-            rec = {"session": session, "error": err}
-        wall = time.perf_counter() - t0
+        meta_p = _phase_a_session_dir(sess, bridge=bridge) / "latent_cache" / "meta.json"
+        if not meta_p.is_file():
+            raise FileNotFoundError(f"missing latent cache meta: {meta_p}")
+        meta = json.loads(meta_p.read_text())
+        dims = list(meta.get("latent_dims") or [])
         print(
-            f"PROGRESS phaseB session={session} ok={ok} wall_s={wall:.1f}",
+            f"LATENT {sess} bridge={bridge} dims={dims} "
+            f"extend_d={meta.get('extend_d')} sha={meta.get('git_sha')}",
             flush=True,
         )
-        results.append({
-            "ok": ok,
-            "session": session,
-            "bridge": bridge,
-            "error": err,
-            "git_sha_phaseB": _git_sha(),
-            "git_sha_phaseA_latents": (rec or {}).get("git_sha_phaseA_latents"),
-        })
+
+    print(
+        f"COHORT n={len(selected)} bridge_flag={bool(args.bridge)} "
+        f"max_workers={args.max_workers}",
+        flush=True,
+    )
+    if args.preflight_only:
+        print("PREFLIGHT_OK", flush=True)
+        return 0
+
+    t0 = time.perf_counter()
+    results: list[dict[str, Any]] = []
+    workers = max(1, int(args.max_workers))
+    if workers == 1 or len(selected) == 1:
+        for sel in selected:
+            results.append(_phase_b_job(sel))
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            futs = {ex.submit(_phase_b_job, sel): sel["session"] for sel in selected}
+            for fut in as_completed(futs):
+                results.append(fut.result())
+        # stable order matching cohort
+        order = {s["session"]: i for i, s in enumerate(selected)}
+        results.sort(key=lambda r: order.get(r["session"], 999))
 
     out = PHASE_B_ROOT / "phaseB_results.json"
-    out.write_text(json.dumps({"results": results}, indent=2) + "\n")
-    n_ok = sum(1 for r in results if r["ok"])
-    print(f"Phase B finished {n_ok}/{len(results)}", flush=True)
+    payload = {
+        "results": results,
+        "git_sha_phaseB": _git_sha(),
+        "n_ok": sum(1 for r in results if r["ok"]),
+        "n_total": len(results),
+        "wall_s": time.perf_counter() - t0,
+        "max_workers": workers,
+        "phase_a_root": str(PHASE_A_ROOT.resolve()),
+        "phase_b_root": str(PHASE_B_ROOT.resolve()),
+    }
+    out.write_text(json.dumps(payload, indent=2) + chr(10))
+    n_ok = payload["n_ok"]
+    print(
+        f"Phase B finished {n_ok}/{len(results)} wall_s={payload['wall_s']:.1f}",
+        flush=True,
+    )
     return 0 if n_ok == len(results) else 1
+
 
 
 if __name__ == "__main__":
