@@ -406,15 +406,26 @@ Artifact: `outputs/report1_revision/draft/STEP1_integrity.json`.
 
 ### STEP 2 — posthoc (`r1posthoc`)
 
-Pending launch after STEP 1 report.
+**Launched 2026-10-19 ~11:26** — `tmux r1posthoc`,
+`run_posthoc --all-completed --max-workers 6`, nice 19, log
+`logs/posthoc_20261019.log`. Skip-if-done on
+`session_report_posthoc.json` with raw_smooth+lds_smooth+gpfa_causal.
+(A13 on EMA/gpfa_causal rows matches Report 2: left null in runner; verify
+row presence + status=ok.)
 
 ### STEP 3 — lab MEC+SUB (`r1labhf`)
 
-Pending; estimate from R2 Phase A wall_s ≈ 8319 s (~2.3 h) for 10 HF sessions; MEC+SUB-only should be ≤ that (fewer units than full HF allowlist).
+**Estimate:** R2 Phase A `wall_s` ≈ 8319 s (~2.3 h) for 10 HF sessions @
+parallelism; MEC+SUB-only ≤ that (subset of HF allowlist). Outputs
+`outputs/report1_revision/labhf/` (gitignored via `outputs/`).
+**Launched 2026-10-19 ~11:29** — RO adapter @ 9730510 via importlib
+(`regions={MEC,SUB}`), `HIPPO_ALLOW_DIRTY_REAL_DATA=1`, ≤6 workers, log
+`logs/labhf_20261019.log`. Do not touch `r2v2` / `r4a_ladder`.
 
 ### STEP 4 — aggregation
 
-Pending (script commit before run).
+**Script committed** `c5d9d6e` (`aggregate_matched.py`) before first run.
+Run after STEP 2 exits.
 
 ### STEP 5 — figures
 

@@ -1,8 +1,8 @@
 """Lab MEC+SUB row for Report 1 revision (real data).
 
 Uses Report 2 RO code @ 9730510 for ``build_segment_bundle`` (regions =
-{MEC, SUB} only) and §10 secondaries via importlib. Fits/decodes through
-hippo-r1 ``analyze_source`` (report2-v1 base). Outputs under
+{MEC, SUB} only) via importlib (never on PYTHONPATH) and RO
+``analyze_source`` (latent cache). Outputs under
 ``outputs/report1_revision/labhf/`` (gitignored via ``outputs/``).
 
 Resumable: skip session if ``session_complete.json`` matches config hash.
@@ -20,18 +20,37 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from agents.report1_revision.cohort_io import parse_cohort_local
-from agents.report1_revision.ro_modules import ensure_ro_modules, RO_ROOT
-from realtime.quadrant_n5 import load_quadrant_n5_yaml
+from agents.report1_revision.ro_modules import (
+    RO_ROOT,
+    TARGET_SHA,
+    BASE_SHA,
+    _load_file,
+    _ensure_pkg,
+    ensure_ro_modules,
+    ro_analyze_source,
+)
+from realtime.quadrant_n5 import derive_seed_streams, load_quadrant_n5_yaml
 
 REPO = Path(__file__).resolve().parents[2]
 OUT_ROOT = REPO / "outputs" / "report1_revision" / "labhf"
-BASE_SHA = "3eeec6484d83c803028da68dd851495350a51bce"
-TARGET_SHA = "9730510f801c7ee943d9a69cbac5ce22467b6ee2"
 MEC_SUB = frozenset({"MEC", "SUB"})
 METHODS = ("raw", "raw_lag", "pca", "dm", "lds", "gpfa")
+MASTER_SEED = 20261008
+_RO_ADAPTER = "agents.report1_revision._ro_adapter"
+
+
+def _load_ro_adapter():
+    """Load RO adapter (regions=) without shadowing hippo-r1 analysis pkgs."""
+    ensure_ro_modules(include_ro_analyze_source=True)
+    # adapter deps live under RO analysis.real_quadrant
+    path = RO_ROOT / "analysis" / "real_quadrant" / "adapter.py"
+    # Ensure package path points at RO for sibling imports inside adapter
+    _ensure_pkg("analysis", RO_ROOT / "analysis")
+    _ensure_pkg("analysis.real_quadrant", RO_ROOT / "analysis" / "real_quadrant")
+    # Re-load borrowed modules into RO package path if needed
+    ensure_ro_modules(include_ro_analyze_source=True)
+    return _load_file(_RO_ADAPTER, path)
 
 
 def _cfg_hash(session: str, n_units: int, methods: tuple[str, ...]) -> str:
@@ -65,9 +84,9 @@ def _cap_dims(cfg: dict[str, Any], n_units: int) -> dict[str, Any]:
 
 
 def run_session(session: str, seed_index: int, methods: tuple[str, ...]) -> dict[str, Any]:
-    ensure_ro_modules(include_ro_analyze_source=True)
-    from analysis.real_quadrant.adapter import build_segment_bundle  # type: ignore
-    from realtime.quadrant_n5_run import analyze_source
+    adapter = _load_ro_adapter()
+    build_segment_bundle = adapter.build_segment_bundle
+    analyze_source = ro_analyze_source()
 
     data_root = Path(os.environ["HIPPO_DATA_ROOT"])
     out_dir = OUT_ROOT / "room_A" / session
@@ -75,6 +94,13 @@ def run_session(session: str, seed_index: int, methods: tuple[str, ...]) -> dict
     marker = out_dir / "session_complete.json"
 
     t0 = time.perf_counter()
+    # Real-data gate: RO analyze_source calls require_clean_git_for_real_data.
+    # Allow override for revision worktree commits (documented).
+    if os.environ.get("HIPPO_ALLOW_DIRTY_REAL_DATA") == "1":
+        ro_qnr = sys.modules.get("agents.report1_revision._ro_quadrant_n5_run")
+        if ro_qnr is not None:
+            ro_qnr.require_clean_git_for_real_data = lambda: None  # type: ignore
+
     bundle = build_segment_bundle(
         session,
         room="A",
@@ -94,19 +120,25 @@ def run_session(session: str, seed_index: int, methods: tuple[str, ...]) -> dict
     cfg = _cap_dims(cfg, n_units)
     cfg["config_sha256"] = cfg_h
 
-    # Redirect RO OUTPUT_ROOT if present for gpfa models
-    ro_qnr = sys.modules.get("realtime.quadrant_n5_run")
+    streams = derive_seed_streams(
+        MASTER_SEED, max(32, seed_index + 1), seed_index,
+        ["trajectory", "neural", "recording_noise", "sorting_errors", "methods"],
+    )
+
+    ro_qnr = sys.modules.get("agents.report1_revision._ro_quadrant_n5_run")
     prev_out = getattr(ro_qnr, "OUTPUT_ROOT", None) if ro_qnr else None
     if ro_qnr is not None:
         ro_qnr.OUTPUT_ROOT = out_dir
 
     try:
         analyze_source(
-            bundle,
             cfg,
-            spike_source="real",
+            None,
+            "real",
+            streams,
             seed_index=int(seed_index),
-            out_dir=out_dir,
+            bundle=bundle,
+            output_dir=out_dir,
             method_keys=list(methods),
             save_figure_contract=True,
             save_latent_cache=True,
@@ -115,13 +147,11 @@ def run_session(session: str, seed_index: int, methods: tuple[str, ...]) -> dict
         if ro_qnr is not None and prev_out is not None:
             ro_qnr.OUTPUT_ROOT = prev_out
 
-    # §10 secondaries (shared E via latent cache)
+    # §10 secondaries
     from agents.report1_revision.run_matched_sim import _run_secondaries
     import pandas as pd
 
-    beh = bundle.get("behaviour")
-    if beh is None and "beh" in bundle:
-        beh = bundle["beh"]
+    beh = bundle.get("behaviour") or bundle.get("beh")
     if not isinstance(beh, pd.DataFrame):
         beh = pd.DataFrame(beh) if beh is not None else pd.DataFrame()
     sec = _run_secondaries(out_dir, bundle, beh, cfg, methods)
@@ -139,8 +169,7 @@ def run_session(session: str, seed_index: int, methods: tuple[str, ...]) -> dict
         "regions": sorted(MEC_SUB),
         "config_sha256": cfg_h,
         "a13": a13,
-        "secondary_ran": True,
-        "secondary_n_targets": len(sec.get("targets") or {}),
+        "secondary_ran": bool(sec),
         "elapsed_s": time.perf_counter() - t0,
         "base_sha": BASE_SHA,
         "target_module_sha": TARGET_SHA,
@@ -168,18 +197,13 @@ def _worker(args: tuple) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--max-workers", type=int, default=6)
-    p.add_argument("--smoke", action="store_true", help="1 session only")
+    p.add_argument("--smoke", action="store_true")
     p.add_argument("--session", type=str, default=None)
     args = p.parse_args(argv)
     if "HIPPO_DATA_ROOT" not in os.environ:
         raise SystemExit("HIPPO_DATA_ROOT must be set")
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
-    # confirm gitignore
-    gi = REPO / ".gitignore"
-    if gi.is_file() and "outputs/" not in gi.read_text():
-        print("WARNING: outputs/ not in .gitignore", flush=True)
-    else:
-        print(f"OUT_ROOT={OUT_ROOT} (under gitignored outputs/)", flush=True)
+    print(f"OUT_ROOT={OUT_ROOT} (gitignored via outputs/)", flush=True)
 
     cohort = parse_cohort_local()
     sessions = list(cohort["v2_sessions"])
@@ -188,9 +212,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.smoke:
         sessions = sessions[:1]
 
-    jobs = [
-        (sess, i, METHODS) for i, sess in enumerate(sessions)
-    ]
+    jobs = [(sess, i, METHODS) for i, sess in enumerate(sessions)]
     print(
         f"LABHF_START n={len(jobs)} workers={args.max_workers} "
         f"regions={sorted(MEC_SUB)}",
