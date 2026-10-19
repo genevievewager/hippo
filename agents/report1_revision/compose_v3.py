@@ -310,28 +310,36 @@ def _compose_figure_page(
         raise RuntimeError(f"no figure content for {name}")
 
     n_rows = len(pages_to_stack)
-    row_gap = 6 if n_rows > 1 else 0
-    # Max available for figures
+    row_gap = 4 if n_rows > 1 else 0
     max_fig_h = printable_h - title_h - status_h - cap_h - 3 * gap
-    # Match quadrant-n5 figure-set: allocate ~62% of page height to the
-    # figure region so short panels still fill the page (no empty boxes;
-    # content centred in the band). Target used ≥ 85% with caption.
-    # Prefer a tall figure band (≥85% page fill with caption under it).
-    target_band = min(max_fig_h, 0.70 * H)
     stub_like = all(float(fh) < 100 for _, _, fh in pages_to_stack)
     if n_rows > 1:
+        # Scale both rows to fill the band (no blank under titles).
         fig_band_h = max_fig_h
     elif stub_like:
-        fig_band_h = min(max_fig_h, 0.68 * H)
+        fig_band_h = min(max_fig_h, 22 * mm)
     else:
-        fig_band_h = target_band
+        fig_band_h = max_fig_h
 
     row_h = (fig_band_h - row_gap * (n_rows - 1)) / max(n_rows, 1)
     drawn = []
     for pg, fw, fh in pages_to_stack:
         s = min(printable_w / fw, row_h / fh)
+        # Prefer width-fill when aspect allows (reduces letterboxing).
+        if fw * (row_h / fh) <= printable_w * 1.001:
+            s = row_h / fh
+        else:
+            s = printable_w / fw
         drawn.append((pg, fw * s, fh * s, s, fw, fh))
     total_fig_h = sum(d[2] for d in drawn) + row_gap * (n_rows - 1)
+    # Reclaim unused vertical space into row height when stacked rows underfill.
+    if n_rows > 1 and total_fig_h < fig_band_h - 1:
+        boost = (fig_band_h - row_gap * (n_rows - 1)) / sum(d[2] for d in drawn)
+        drawn = [
+            (pg, dw * boost, dh * boost, s * boost, fw, fh)
+            for pg, dw, dh, s, fw, fh in drawn
+        ]
+        total_fig_h = sum(d[2] for d in drawn) + row_gap * (n_rows - 1)
 
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
@@ -443,20 +451,20 @@ def build_all_combined(n: dict | None = None, st: dict | None = None) -> tuple[l
         if not caption_html.strip().startswith("<b>"):
             caption_html = f"<b>{meta['takeaway']}</b> " + caption_html
 
-        if n5_stem:
-            n5_pdf: Path | bytes | None = N5_ARM / f"{n5_stem}.pdf"
-        elif name == "Fig6_beyond_position":
+        if name == "Fig6_beyond_position":
+            # Full-page matched figure; N=5 note lives in the caption only.
+            n5_pdf = None
+        elif name == "Fig7_sim_vs_lab":
+            # Single pending page until r1labhf; thin one-line note, not half a page.
             n5_pdf = _n5_stub_pdf(
-                "N=5 arm decoded position only",
+                "Pending: lab MEC+SUB row (r1labhf) · N=5 is not unit-count-matched",
                 width=W - 2 * M,
-                height=28 * mm,
+                height=18 * mm,
             )
-        else:  # Fig7
-            n5_pdf = _n5_stub_pdf(
-                "N=5 arm is not unit-count-matched to lab (not a sim↔lab contrast)",
-                width=W - 2 * M,
-                height=28 * mm,
-            )
+        elif n5_stem:
+            n5_pdf = N5_ARM / f"{n5_stem}.pdf"
+        else:
+            n5_pdf = None
 
         out = COMBINED / f"{name}.pdf"
         info = _compose_figure_page(

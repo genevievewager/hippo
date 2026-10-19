@@ -136,6 +136,7 @@ def _load_secondary_rows() -> pd.DataFrame:
                 if not isinstance(block, dict) or block.get("status") != "ok":
                     continue
                 hp = block.get("hparams") or {}
+                a13 = block.get("a13") or {}
                 for dec in ("ridge", "knn"):
                     dblock = block.get(dec) or {}
                     rows.append({
@@ -145,11 +146,18 @@ def _load_secondary_rows() -> pd.DataFrame:
                         "rep": m,
                         "target": tname,
                         "decoder": dec,
-                        "median_error": dblock.get("median_error"),
-                        "floor_median_error": dblock.get("floor_median_error"),
+                        "median_error": dblock.get("median_error") or dblock.get("median_error_rad"),
+                        "floor_median_error": (
+                            dblock.get("floor_median_error")
+                            or dblock.get("floor_median_error_rad")
+                        ),
                         "normalized_error": dblock.get("normalized_error"),
+                        "balanced_accuracy": dblock.get("balanced_accuracy"),
                         "primary_d": hp.get("primary_d"),
                         "hd_label": sec.get("hd_label"),
+                        "a13_status": a13.get("status"),
+                        "a13_ridge_pass": a13.get("ridge_pass"),
+                        "a13_knn_pass": a13.get("knn_pass"),
                     })
     return pd.DataFrame(rows)
 
@@ -214,19 +222,23 @@ def _square_polygon(arena_cm: float = 100.0) -> np.ndarray:
 
 
 def _derived_baselines() -> pd.DataFrame:
-    """Controls: wall/speed from decoded (x,y) / speed-from-trajectory.
+    """Direct-vs-derived secondary metrics; ``rep`` = ``{method}_derived``.
 
-    Uses RO ``secondary_targets`` helpers + unit predictions.npz.
+    Pre-registered controls: distance_to_wall, wall_distance_bin,
+    movement_state from decoded (x,y)/decoded speed; speed from decoded
+    trajectory. Same normalized_error / chance metrics as direct decode.
     """
     from agents.report1_revision.ro_modules import ensure_ro_modules
+    from agents.report1_revision.run_matched_sim import square_polygon
+    from agents.report1_revision.cohort_io import sim_dir
 
     ensure_ro_modules(include_ro_analyze_source=False)
     import sys
 
     st = sys.modules["analysis.real_quadrant.secondary_targets"]
+    sm = sys.modules["analysis.real_quadrant.secondary_metrics"]
     rows: list[dict[str, Any]] = []
     animals = _animal_map()
-    poly = _square_polygon(100.0)
     for uc in sorted(MATCHED.glob("*/subsample_*/unit_complete.json")):
         ud = uc.parent
         meta = json.loads(uc.read_text())
@@ -237,48 +249,128 @@ def _derived_baselines() -> pd.DataFrame:
         arrays = np.load(arr_path)
         preds = np.load(pred_path)
         eval_mask = np.asarray(arrays["eval_mask"], dtype=bool)
+        train_ok = np.asarray(arrays["train_ok"], dtype=bool)
         times = np.asarray(arrays["decode_times"], dtype=float)
-        for m in ("pca", "lds", "raw"):
-            key = f"pred_{m}_ridge"
-            if key not in preds.files:
-                continue
-            yhat = np.asarray(preds[key], dtype=float)
-            if yhat.shape[0] == len(eval_mask):
-                yhat_e = yhat[eval_mask]
-                times_e = times[eval_mask]
-            else:
-                yhat_e = yhat
-                times_e = times[: len(yhat)]
-            try:
-                dist, _wbin = st.derived_wall_from_xy(
+        y = np.asarray(arrays["y"], dtype=float)
+        valid = (
+            np.asarray(arrays["valid"], dtype=bool)
+            if "valid" in arrays.files
+            else np.isfinite(y).all(1)
+        )
+        sess = meta["session"]
+        try:
+            arena = float(
+                json.loads((sim_dir(sess) / "summary.json").read_text()).get(
+                    "arena_size_cm", 100.0,
+                )
+            )
+        except Exception:
+            arena = 100.0
+        poly = square_polygon(arena)
+        table = st.build_secondary_target_table(
+            x=y[:, 0], y=y[:, 1], times=times,
+            polygon_xy_local=poly, hd_deg=None, tracker_v=None, valid=valid,
+        )
+        y_wall = np.asarray(table["distance_to_wall"], float)
+        y_wbin = np.asarray(table["wall_distance_bin"], float)
+        y_speed = np.asarray(table["speed"], float)
+        y_move = np.asarray(table["movement_state"], float)
+        idx_te = np.where(eval_mask)[0]
+        idx_tr = np.where(train_ok)[0]
+
+        for m in METHODS:
+            for dec in ("ridge", "knn"):
+                key = f"pred_{m}_{dec}"
+                if key not in preds.files:
+                    continue
+                yhat = np.asarray(preds[key], dtype=float)
+                if yhat.shape[0] == len(eval_mask):
+                    yhat_e = yhat[eval_mask]
+                    times_e = times[eval_mask]
+                else:
+                    yhat_e = yhat
+                    times_e = times[idx_te[: len(yhat)]]
+                if len(yhat_e) != len(idx_te):
+                    continue
+                # wall from decoded xy
+                d_hat, b_hat = st.derived_wall_from_xy(
                     yhat_e[:, 0], yhat_e[:, 1], poly,
                 )
-            except Exception:
-                continue
-            rows.append({
-                "unit": meta["session"],
-                "animal": animals.get(meta["session"], meta["session"].split("_")[0]),
-                "k": int(meta["k"]),
-                "rep": m,
-                "control": "wall_from_decoded_xy",
-                "n_eval": int(np.isfinite(dist).sum()),
-                "wall_dist_median": float(np.nanmedian(dist)),
-            })
-            try:
-                sp = st.position_derived_speed(
-                    yhat_e[:, 0], yhat_e[:, 1], times_e,
+                sc_wall = sm.normalized_continuous_error(
+                    d_hat, y_wall[idx_te], y_wall[idx_tr],
+                    use_median_floor=True,
                 )
                 rows.append({
-                    "unit": meta["session"],
-                    "animal": animals.get(meta["session"], meta["session"].split("_")[0]),
+                    "unit": sess,
+                    "animal": animals.get(sess, sess.split("_")[0]),
                     "k": int(meta["k"]),
-                    "rep": m,
-                    "control": "speed_from_decoded_trajectory",
-                    "n_eval": int(np.isfinite(sp).sum()),
-                    "speed_median": float(np.nanmedian(sp)),
+                    "rep": f"{m}_derived",
+                    "target": "distance_to_wall",
+                    "decoder": dec,
+                    "median_error": sc_wall["median_error"],
+                    "floor_median_error": sc_wall["floor_median_error"],
+                    "normalized_error": sc_wall["normalized_error"],
+                    "source": "derived_from_decoded_xy",
                 })
-            except Exception:
-                pass
+                okb = np.isfinite(b_hat) & np.isfinite(y_wbin[idx_te])
+                if okb.sum() >= 5:
+                    sc_bin = sm.categorical_chance_normalized(
+                        b_hat[okb].astype(int), y_wbin[idx_te][okb].astype(int),
+                    )
+                    rows.append({
+                        "unit": sess,
+                        "animal": animals.get(sess, sess.split("_")[0]),
+                        "k": int(meta["k"]),
+                        "rep": f"{m}_derived",
+                        "target": "wall_distance_bin",
+                        "decoder": dec,
+                        "median_error": np.nan,
+                        "floor_median_error": np.nan,
+                        "normalized_error": sc_bin["normalized_error"],
+                        "balanced_accuracy": sc_bin.get("balanced_accuracy"),
+                        "source": "derived_from_decoded_xy",
+                    })
+                # speed from decoded trajectory
+                sp_hat = st.position_derived_speed(
+                    yhat_e[:, 0], yhat_e[:, 1], times_e,
+                )
+                sc_sp = sm.normalized_continuous_error(
+                    sp_hat, y_speed[idx_te], y_speed[idx_tr],
+                    use_median_floor=True,
+                )
+                rows.append({
+                    "unit": sess,
+                    "animal": animals.get(sess, sess.split("_")[0]),
+                    "k": int(meta["k"]),
+                    "rep": f"{m}_derived",
+                    "target": "speed",
+                    "decoder": dec,
+                    "median_error": sc_sp["median_error"],
+                    "floor_median_error": sc_sp["floor_median_error"],
+                    "normalized_error": sc_sp["normalized_error"],
+                    "source": "speed_from_decoded_trajectory",
+                })
+                # movement_state from decoded speed
+                move_hat = st.derived_movement_from_speed(sp_hat)
+                okm = np.isfinite(move_hat) & np.isfinite(y_move[idx_te])
+                if okm.sum() >= 5:
+                    sc_mv = sm.categorical_chance_normalized(
+                        move_hat[okm].astype(int),
+                        y_move[idx_te][okm].astype(int),
+                    )
+                    rows.append({
+                        "unit": sess,
+                        "animal": animals.get(sess, sess.split("_")[0]),
+                        "k": int(meta["k"]),
+                        "rep": f"{m}_derived",
+                        "target": "movement_state",
+                        "decoder": dec,
+                        "median_error": np.nan,
+                        "floor_median_error": np.nan,
+                        "normalized_error": sc_mv["normalized_error"],
+                        "balanced_accuracy": sc_mv.get("balanced_accuracy"),
+                        "source": "derived_from_decoded_speed",
+                    })
     return pd.DataFrame(rows)
 
 
@@ -312,22 +404,44 @@ def run_aggregate(*, out: Path | None = None) -> dict[str, Path]:
     signs.to_csv(out / "data_contrast_signs.csv", index=False)
 
     sec = _load_secondary_rows()
-    if not sec.empty:
-        sec.to_csv(out / "data_secondary_per_k.csv", index=False)
-        sec_sess = _median_over_k(
-            sec,
-            ["median_error", "floor_median_error", "normalized_error", "primary_d"],
-            ["unit", "animal", "rep", "target", "decoder"],
-        )
-        sec_sess.to_csv(out / "data_secondary.csv", index=False)
-
     derived = _derived_baselines()
     if not derived.empty:
+        # Keep legacy control table + fold into secondary tidy as ``*_derived``
         derived.to_csv(out / "data_derived_controls_per_k.csv", index=False)
-        dkeys = [c for c in ("unit", "animal", "rep", "control") if c in derived.columns]
-        num = [c for c in derived.columns if c not in dkeys + ["k"]]
-        der_sess = _median_over_k(derived, num, dkeys)
+        der_sess = _median_over_k(
+            derived,
+            [c for c in ("median_error", "floor_median_error", "normalized_error", "balanced_accuracy")
+             if c in derived.columns],
+            ["unit", "animal", "rep", "target", "decoder"],
+        )
         der_sess.to_csv(out / "data_derived_controls.csv", index=False)
+        if not sec.empty:
+            sec = pd.concat([sec, derived], ignore_index=True, sort=False)
+        else:
+            sec = derived
+    if not sec.empty:
+        sec.to_csv(out / "data_secondary_per_k.csv", index=False)
+        num_cols = [
+            c for c in (
+                "median_error", "floor_median_error", "normalized_error",
+                "primary_d", "balanced_accuracy",
+            ) if c in sec.columns
+        ]
+        sec_sess = _median_over_k(
+            sec, num_cols,
+            ["unit", "animal", "rep", "target", "decoder"],
+        )
+        # a13: majority over k (mode); keep if present
+        if "a13_status" in sec.columns:
+            a13 = (
+                sec.groupby(["unit", "animal", "rep", "target", "decoder"], as_index=False)[
+                    "a13_status"
+                ].agg(lambda s: s.dropna().mode().iloc[0] if len(s.dropna()) else np.nan)
+            )
+            sec_sess = sec_sess.merge(
+                a13, on=["unit", "animal", "rep", "target", "decoder"], how="left",
+            )
+        sec_sess.to_csv(out / "data_secondary.csv", index=False)
 
     meta = {
         "n_position_rows": int(len(pos)),

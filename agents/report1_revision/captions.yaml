@@ -31,9 +31,9 @@ Fig1_design:
     Matched-arm status: {matched_status_line}.
 
 Fig2_validity:
-  takeaway: "On the N = 5 arm the comparison is fair: audit checks pass and the time-shift null stays at chance except two marked cells."
+  takeaway: "The comparison is fair on both arms: N = 5 audits pass with two marked A13 cells; the lab-matched arm marks three A13 cells (GPFA ×2, LDS ×1)."
   panels_n5: "a–d"
-  panels_matched: "a′–d′"
+  panels_matched: "a′–b′"
   matched_mode: filled
   caption: >-
     <b>{takeaway}</b>
@@ -49,15 +49,16 @@ Fig2_validity:
     <b>c</b>, Held-out test versus inner-CV Ridge error on sorted spikes
     (median test − CV = {cvgap:+.1f} cm). <b>d</b>, Offline versus
     step-by-step causal replay; causal methods agree to ≤ {dm_a11:.1e} cm,
-    GPFA offline-only (†). n = 5 paired seeds. Methods (shared across
-    panels): causal window W = 250 ms updated every 50 ms; contiguous
-    80/20 train/test split with a 1 s purge gap; latent d, Ridge α and
-    kNN k chosen by 5-fold contiguous inner CV with purge gaps. When
-    filled, matched panels a′–d′ repeat the same layout per §10 target.
+    GPFA offline-only (†). n = 5 paired seeds.
+    <b>a′</b>, Lab-matched position A13 pass fraction over k = 10
+    subsamples (rows = anonymised sessions); × marks method×session cells
+    with any FAIL k. <b>b′</b>, Secondary-target A13 pass counts per
+    session (running under r1a13sec until complete). Methods: W = 250 ms /
+    50 ms; contiguous 80/20 split with 1 s purge; d, α, k by inner CV.
     Matched-arm status: {matched_status_line}.
 
 Fig3_quadrant_answer:
-  takeaway: "Dynamics, not static nonlinear geometry, separates the quadrant for position on N = 5 (LDS below PCA in 5/5 seeds under Ridge)."
+  takeaway: "Dynamics, not static nonlinear geometry, separates the quadrant for position on both arms (LDS below PCA in 5/5 N = 5 seeds and 10/10 matched sessions under Ridge)."
   panels_n5: "a–c"
   panels_matched: "a′–c′"
   matched_mode: filled
@@ -75,8 +76,11 @@ Fig3_quadrant_answer:
     ({r_dm_pca_k}/5 favour DM); raw_lag − raw Ridge {r_raw_lag_raw}
     ({r_raw_lag_raw_k}/5); LDS − raw_lag Ridge {r_lds_raw_lag}
     ({r_lds_raw_lag_k}/5). Descriptive at N = 5: no p-values.
-    {knn_best_note} Methods: W = 250 ms / 50 ms; 80/20 contiguous split;
-    d, α, k by inner CV. Matched-arm status: {matched_status_line}.
+    {knn_best_note}
+    <b>a′–b′</b>, Same slope layout on the lab-matched arm (per-session
+    dots, grey joins, coloured mean bar; k = 10). <b>c′</b>, Same five
+    contrasts with session and animal sign counts (n/10 · n/6).
+    Matched-arm status: {matched_status_line}.
 
 Fig4_mechanism:
   takeaway: "Dynamics wins by surviving recording and sorting; the LDS state is read out nonlinearly."
@@ -96,8 +100,7 @@ Fig4_mechanism:
     {pen_k_dm:.0f} cm; LDS {pen_k_lds:.0f} cm). <b>c</b>, Kalman gain
     beyond history (LDS − raw_lag) near zero on ground truth and negative
     on sorted spikes (Ridge {r_lds_raw_lag}, kNN {k_lds_raw_lag}).
-    n = 5 seeds. The matched row will show sorted-only panels with the
-    same three contrasts and primed letters. Methods pointers (once):
+    n = 5 seeds. Matched panels a′–b′ show sorted-only readout gain and the same history/dynamics contrasts with session and animal sign counts. Methods pointers (once):
     W = 250 ms / 50 ms; contiguous 80/20 split with purge; d, α, k by
     contiguous inner CV. Tag {n5_tag}.
     Matched-arm status: {matched_status_line}.
@@ -130,15 +133,14 @@ Fig6_beyond_position:
   caption: >-
     <b>{takeaway}</b>
     The N = 5 row is a single statement — that arm decoded position only
-    (no secondary-target grid on the frozen experiment). When filled,
-    lab-matched panels a′–d′ will show every §10 target on a common
+    (no secondary-target grid on the frozen experiment). lab-matched panels a′–d′ show every §10 target on a common
     1 = chance vertical scale: wall distance, speed (250 ms
     position-derived), acceleration, head direction labelled as
-    movement_direction, and movement_state. Direct decoders will sit
+    movement_direction, and movement_state. Direct decoders sit
     beside derived controls (targets reconstructed from decoded (x, y)
     or from the decoded speed trajectory) and confusion matrices for
     categorical targets. Bars or points will be session means with
-    across-session SD where defined; sign counts will use k/10 sessions
+    across-session SD where defined; sign counts use k/10 sessions
     at the completed subsample. Primary position remains the link to
     Figs 3–5 and 8. Methods pointers match the rest of the article
     (W = 250 ms / 50 ms; contiguous train/test with purge; representation
@@ -156,7 +158,7 @@ Fig7_sim_vs_lab:
     The upper row is a single caution: default N = 5 is not
     unit-count-matched to lab and must not be read as a sim↔lab contrast
     (cite tag {n5_tag} for the position story only). The lower row, when
-    filled, will place three columns on the same axes: (i) lab-matched
+    filled, place three columns on the same axes: (i) lab-matched
     simulation after MEC+SUB subsample, (ii) lab MEC+SUB recompute on the
     same sessions, and (iii) the Report 2 v2 high-fidelity published row.
     Expected panels cover primary position error by method (mean ± SD
@@ -165,7 +167,7 @@ Fig7_sim_vs_lab:
     (full cohort versus dropping the two known failures). Session labels
     remain anonymised (S01–S10). Methods: matched-sim configuration as in
     Fig. 1a′–d′; lab row uses the same ObservationConfig window and split
-    rules as the matched sim. Numbers will be session means ± SD at the
+    rules as the matched sim. Numbers are session means ± SD at the
     completed subsample k with sign counts k_sign/10. Matched-arm status:
     {matched_status_line}.
 

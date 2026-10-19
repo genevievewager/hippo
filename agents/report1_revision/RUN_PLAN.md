@@ -438,3 +438,14 @@ status line `k = 10`; story slots from tidy contrast table; draft
 `reports/report1/report1_revision_draft_2026-10-19.pdf` (10 pages);
 number audit **PASS 15/15**; ID/hash grep clean; SHA256SUMS refreshed
 (no `1b8c513f`). Fig 7 waits on `r1labhf`.
+
+### Draft review follow-ups (2026-10-19 PM)
+
+| Item | Status |
+|------|--------|
+| **Secondary A13** | `tmux r1a13sec` running — `run_a13_secondary` 6 workers, OMP=1; skip-if-done; log `logs/a13sec_20261019.log` |
+| **Derived baselines** | `_derived` reps in `data_secondary*.csv` (wall, wall_bin, move, speed) |
+| **Pull / jump / latency** | `extract_matched_diag.py` → `data_center_pull.csv`, `data_jump_rate.csv`, `data_latency.csv` (batch mean ms, not replay p99) |
+| **Story** | Hand rewrite; k=10 / n=10/6 once in header; per-point matched numbers |
+| **Figures** | R1-style matched panels; Fig 6 full-page; Fig 7 thin pending; ink_frac_figure_bbox in page_stats |
+| **r1labhf** | Untouched |
