@@ -34,7 +34,7 @@ Fig2_validity:
   takeaway: "On the N = 5 arm the comparison is fair: audit checks pass and the time-shift null stays at chance except two marked cells."
   panels_n5: "a–d"
   panels_matched: "a′–d′"
-  matched_mode: pending
+  matched_mode: filled
   caption: >-
     <b>{takeaway}</b>
     <b>a</b>, {n_audit} audit checks per seed (tick pass; cross fail; dash
@@ -60,7 +60,7 @@ Fig3_quadrant_answer:
   takeaway: "Dynamics, not static nonlinear geometry, separates the quadrant for position on N = 5 (LDS below PCA in 5/5 seeds under Ridge)."
   panels_n5: "a–c"
   panels_matched: "a′–c′"
-  matched_mode: pending
+  matched_mode: filled
   caption: >-
     <b>{takeaway}</b>
     Median test error per seed (grey points; lines join the same seed) and
@@ -82,7 +82,7 @@ Fig4_mechanism:
   takeaway: "Dynamics wins by surviving recording and sorting; the LDS state is read out nonlinearly."
   panels_n5: "a–c"
   panels_matched: "a′–c′"
-  matched_mode: pending
+  matched_mode: filled
   caption: >-
     <b>{takeaway}</b>
     <b>a</b>, kNN versus Ridge error for every method and seed (sorted
@@ -106,7 +106,7 @@ Fig5_deployability:
   takeaway: "Quadrant methods are realtime-cheap; causality costs a few centimetres relative to offline GPFA."
   panels_n5: "a–e"
   panels_matched: "a′–e′"
-  matched_mode: pending
+  matched_mode: filled
   caption: >-
     <b>{takeaway}</b>
     <b>a</b>, Transform cost per 50 ms update in causal replay (dot median;
@@ -126,7 +126,7 @@ Fig6_beyond_position:
   takeaway: "Multi-target decoding is registered only on the lab-matched arm; the N = 5 experiment decoded position alone."
   panels_n5: "line"
   panels_matched: "a′–d′"
-  matched_mode: pending
+  matched_mode: filled
   caption: >-
     <b>{takeaway}</b>
     The N = 5 row is a single statement — that arm decoded position only
@@ -173,7 +173,7 @@ Fig8_trajectories:
   takeaway: "Example decoded paths show centre-pull under Ridge and discontinuous jumps under kNN; the illustrated seed is typical, not best-case."
   panels_n5: "a–d"
   panels_matched: "a′–d′"
-  matched_mode: pending
+  matched_mode: filled
   caption: >-
     <b>{takeaway}</b>
     Sorted spikes. The seed is the one whose LDS − PCA Ridge difference is

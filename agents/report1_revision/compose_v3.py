@@ -38,16 +38,17 @@ N5_TAG = "quadrant-n5-figures-v1"
 W, H = A4
 M = 10 * mm
 
-# (name, n5_stem or None for stub, has_matched_lower_today)
+# (name, n5_stem or None for stub, matched_pdf_stem or None)
+# matched stems under figures/matched_arm/ (Fig1 uses fig1_matched_row builder)
 SPECS = [
-    ("Fig1_design", "Fig1_design", True),
-    ("Fig2_validity", "Fig2_validity", False),
-    ("Fig3_quadrant_answer", "Fig3_quadrant_answer", False),
-    ("Fig4_mechanism", "Fig4_mechanism", False),
-    ("Fig5_deployability", "Fig5_deployability", False),
-    ("Fig6_beyond_position", None, False),  # N=5 one-line stub
-    ("Fig7_sim_vs_lab", None, False),  # N=5 one-line stub
-    ("Fig8_trajectories", "Fig7_trajectories", False),
+    ("Fig1_design", "Fig1_design", "Fig1_matched_lower"),
+    ("Fig2_validity", "Fig2_validity", "Fig2_validity_matched"),
+    ("Fig3_quadrant_answer", "Fig3_quadrant_answer", "Fig3_quadrant_answer_matched"),
+    ("Fig4_mechanism", "Fig4_mechanism", "Fig4_mechanism_matched"),
+    ("Fig5_deployability", "Fig5_deployability", "Fig5_deployability_matched"),
+    ("Fig6_beyond_position", None, "Fig6_beyond_position_matched"),
+    ("Fig7_sim_vs_lab", None, None),  # waits on r1labhf
+    ("Fig8_trajectories", "Fig7_trajectories", "Fig8_trajectories_matched"),
 ]
 
 FONT = BS.FONT
@@ -82,15 +83,31 @@ def cohort_k_status(matched_root: Path | None = None) -> dict:
             if n_k >= n_cohort:
                 k_full = k
                 break
+    n_k = len(ks)
+    # all 10 subsamples present for full cohort?
+    full_grid = (
+        k_full is not None
+        and n_k >= 10
+        and all(
+            (root / sid / f"subsample_{k:02d}" / "unit_complete.json").is_file()
+            for sid in cohort["v2_sessions"]
+            for k in range(10)
+        )
+    )
+    if full_grid:
+        pending_label = "k = 10 subsamples (0–9); 10/10 sessions"
+    elif k_full is None:
+        pending_label = "pending, k = 0"
+    else:
+        pending_label = f"k = {k_full} (partial grid)"
     return {
         "n_complete_units": len(done),
         "n_sessions_with_any": len(sessions),
         "n_cohort": n_cohort,
         "k_values_present": ks,
         "k_full_cohort": k_full,
-        "pending_label": (
-            f"pending, k = 0" if k_full is None else f"k = {k_full}"
-        ),
+        "full_grid": full_grid,
+        "pending_label": pending_label,
     }
 
 
@@ -118,28 +135,16 @@ def ensure_n5_arm() -> None:
 
 def matched_status_line(
     st: dict, *, panels: str, design_present: bool, bare: bool = False,
+    filled: bool = False,
 ) -> str:
     """Status clause. With bare=False, prefix 'Lab-matched arm: ' for titles."""
-    k_full = st.get("k_full_cohort")
-    if design_present:
-        if k_full is None:
-            body = (
-                f"design panels {panels} below; "
-                f"decode results pending, k = 0"
-            )
-        else:
-            body = (
-                f"design panels {panels} below; "
-                f"decode results at k = {k_full} "
-                f"(primed panels not yet composed)"
-            )
-    elif k_full is None:
-        body = f"pending, k = 0; panels {panels} will be added below"
+    label = st.get("pending_label", "pending, k = 0")
+    if filled:
+        body = f"{label}; panels {panels} below"
+    elif design_present:
+        body = f"design panels {panels} below; decode {label}"
     else:
-        body = (
-            f"k = {k_full}; panels {panels} will be added below "
-            f"(units complete; figure compose pending)"
-        )
+        body = f"{label}; panels {panels} will be added below"
     return body if bare else f"Lab-matched arm: {body}"
 
 
@@ -403,23 +408,38 @@ def build_all_combined(n: dict | None = None, st: dict | None = None) -> tuple[l
     caps = yaml.safe_load(CAPTIONS_YAML.read_text())
     COMBINED.mkdir(parents=True, exist_ok=True)
 
-    # Fig1 matched lower row today
-    matched_lower = fig1_matched_row.fig1_matched_lower(MATCHED_ARM)
+    # Matched-arm rows (Fig1 design + decode figures when aggregates exist)
+    fig1_matched_row.fig1_matched_lower(MATCHED_ARM)
+    agg = REPO / "outputs" / "report1_revision" / "aggregates" / "data_errors.csv"
+    if agg.is_file():
+        from agents.report1_revision import figures_matched
+
+        figures_matched.build_all()
 
     paths: list[Path] = []
     stats: list[dict] = []
-    for name, n5_stem, has_lower in SPECS:
+    for name, n5_stem, matched_stem in SPECS:
         meta = caps[name]
+        matched_pdf = (
+            MATCHED_ARM / f"{matched_stem}.pdf" if matched_stem else None
+        )
+        filled = bool(matched_pdf and matched_pdf.is_file())
         ctx = _caption_context(n, st, meta)
-        # under-title status (with prefix); caption uses bare clause from ctx
         status = matched_status_line(
             st,
             panels=meta.get("panels_matched", "a′–d′"),
             design_present=meta.get("matched_mode") == "design",
             bare=False,
+            filled=filled and name != "Fig7_sim_vs_lab",
+        )
+        ctx["matched_status_line"] = matched_status_line(
+            st,
+            panels=meta.get("panels_matched", "a′–d′"),
+            design_present=meta.get("matched_mode") == "design",
+            bare=True,
+            filled=filled and name != "Fig7_sim_vs_lab",
         )
         caption_html = _fill_caption(meta["caption"], ctx)
-        # ensure takeaway bold lead if template used {takeaway} inside
         if not caption_html.strip().startswith("<b>"):
             caption_html = f"<b>{meta['takeaway']}</b> " + caption_html
 
@@ -438,10 +458,11 @@ def build_all_combined(n: dict | None = None, st: dict | None = None) -> tuple[l
                 height=28 * mm,
             )
 
-        matched_pdf = matched_lower if has_lower else None
         out = COMBINED / f"{name}.pdf"
         info = _compose_figure_page(
-            name, meta, n5_pdf, matched_pdf, caption_html, status, out,
+            name, meta, n5_pdf,
+            matched_pdf if filled else None,
+            caption_html, status, out,
         )
         info["name"] = name
         paths.append(out)

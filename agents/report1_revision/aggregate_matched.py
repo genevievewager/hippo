@@ -208,6 +208,11 @@ def _sign_summary(contrasts: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _square_polygon(arena_cm: float = 100.0) -> np.ndarray:
+    a = float(arena_cm)
+    return np.array([[0.0, 0.0], [a, 0.0], [a, a], [0.0, a]], dtype=float)
+
+
 def _derived_baselines() -> pd.DataFrame:
     """Controls: wall/speed from decoded (x,y) / speed-from-trajectory.
 
@@ -221,6 +226,7 @@ def _derived_baselines() -> pd.DataFrame:
     st = sys.modules["analysis.real_quadrant.secondary_targets"]
     rows: list[dict[str, Any]] = []
     animals = _animal_map()
+    poly = _square_polygon(100.0)
     for uc in sorted(MATCHED.glob("*/subsample_*/unit_complete.json")):
         ud = uc.parent
         meta = json.loads(uc.read_text())
@@ -231,24 +237,24 @@ def _derived_baselines() -> pd.DataFrame:
         arrays = np.load(arr_path)
         preds = np.load(pred_path)
         eval_mask = np.asarray(arrays["eval_mask"], dtype=bool)
-        y = np.asarray(arrays["y"], dtype=float)[eval_mask]
-        # true speed if present in behaviour columns — skip if absent
+        times = np.asarray(arrays["decode_times"], dtype=float)
         for m in ("pca", "lds", "raw"):
             key = f"pred_{m}_ridge"
             if key not in preds.files:
                 continue
             yhat = np.asarray(preds[key], dtype=float)
-            if yhat.shape[0] != y.shape[0]:
-                # predictions may be full-length
-                if yhat.shape[0] == len(eval_mask):
-                    yhat = yhat[eval_mask]
-                else:
-                    continue
+            if yhat.shape[0] == len(eval_mask):
+                yhat_e = yhat[eval_mask]
+                times_e = times[eval_mask]
+            else:
+                yhat_e = yhat
+                times_e = times[: len(yhat)]
             try:
-                dist, wbin = st.derived_wall_from_xy(yhat[:, 0], yhat[:, 1])
+                dist, _wbin = st.derived_wall_from_xy(
+                    yhat_e[:, 0], yhat_e[:, 1], poly,
+                )
             except Exception:
                 continue
-            # compare to true wall from y if polygon unknown — store stats only
             rows.append({
                 "unit": meta["session"],
                 "animal": animals.get(meta["session"], meta["session"].split("_")[0]),
@@ -258,28 +264,21 @@ def _derived_baselines() -> pd.DataFrame:
                 "n_eval": int(np.isfinite(dist).sum()),
                 "wall_dist_median": float(np.nanmedian(dist)),
             })
-            # speed from decoded trajectory
-            if hasattr(st, "speed_from_xy") or hasattr(st, "derived_speed_from_xy"):
-                fn = getattr(st, "derived_speed_from_xy", None) or getattr(
-                    st, "speed_from_xy", None
+            try:
+                sp = st.position_derived_speed(
+                    yhat_e[:, 0], yhat_e[:, 1], times_e,
                 )
-            else:
-                fn = None
-            if fn is not None:
-                try:
-                    times = np.asarray(arrays["decode_times"], dtype=float)[eval_mask]
-                    sp = fn(yhat[:, 0], yhat[:, 1], times)
-                    rows.append({
-                        "unit": meta["session"],
-                        "animal": animals.get(meta["session"], meta["session"].split("_")[0]),
-                        "k": int(meta["k"]),
-                        "rep": m,
-                        "control": "speed_from_decoded_trajectory",
-                        "n_eval": int(np.isfinite(sp).sum()),
-                        "speed_median": float(np.nanmedian(sp)),
-                    })
-                except Exception:
-                    pass
+                rows.append({
+                    "unit": meta["session"],
+                    "animal": animals.get(meta["session"], meta["session"].split("_")[0]),
+                    "k": int(meta["k"]),
+                    "rep": m,
+                    "control": "speed_from_decoded_trajectory",
+                    "n_eval": int(np.isfinite(sp).sum()),
+                    "speed_median": float(np.nanmedian(sp)),
+                })
+            except Exception:
+                pass
     return pd.DataFrame(rows)
 
 

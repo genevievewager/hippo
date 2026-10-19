@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import pandas as pd
 from pypdf import PdfReader
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -24,6 +25,8 @@ from agents.quadrant_n5.figures import build_story as BS
 W, H = A4
 M = 15 * mm
 N5_TAG = "quadrant-n5-figures-v1"
+REPO = Path(__file__).resolve().parents[2]
+AGG_SIGNS = REPO / "outputs" / "report1_revision" / "aggregates" / "data_contrast_signs.csv"
 
 BODY = ParagraphStyle(
     "b3", fontName=BS.FONT, fontSize=8.6, leading=11.6, spaceAfter=4.5,
@@ -44,6 +47,8 @@ def _matched_status_phrase(st: dict) -> str:
     label = st.get("pending_label", "pending, k = 0")
     n_sess = st.get("n_sessions_with_any", 0)
     n_cohort = st.get("n_cohort", 10)
+    if st.get("full_grid"):
+        return f"{label}; median over k = 0–9"
     k_full = st.get("k_full_cohort")
     if k_full is not None:
         return (
@@ -57,17 +62,47 @@ def _matched_status_phrase(st: dict) -> str:
     )
 
 
+def _matched_contrast_slots(st: dict) -> dict[str, str]:
+    """Fill story number slots from aggregate tidy tables when full grid."""
+    empty = (
+        "On the lab-matched arm the same contrast will be reported as "
+        "mean ± SD across sessions at k = 10, with a sign count "
+        "k<sub>sign</sub>/10 (slots: Δ = ____ ± ____ cm, ____/10)."
+    )
+    if not (st.get("full_grid") and AGG_SIGNS.is_file()):
+        return {"default": empty, "compact": {}}
+    df = pd.read_csv(AGG_SIGNS)
+    compact: dict[str, str] = {}
+    for _, row in df.iterrows():
+        key = f"{row['decoder']}:{row['contrast']}"
+        mean = float(row["mean_delta_session"])
+        sd = float(row["sd_delta_session"])
+        n_neg = int(row["n_neg_sessions"])
+        sign = "−" if mean < 0 else ("+" if mean > 0 else "")
+        compact[key] = f"{sign}{abs(mean):.1f} ± {sd:.1f} cm, {n_neg}/10"
+    lds = compact.get("ridge:lds_minus_pca", "____ ± ____ cm, ____/10")
+    default = (
+        f"Lab-matched arm (k = 10; median over subsamples, then sessions): "
+        f"LDS − PCA Ridge Δ = {lds}"
+    )
+    return {"default": default, "compact": compact}
+
+
+def _slot_for(slots: dict, decoder: str, contrast: str) -> str:
+    c = slots.get("compact") or {}
+    val = c.get(f"{decoder}:{contrast}")
+    if val:
+        return f"matched {val}"
+    return slots["default"]
+
+
 def story_paragraphs(n: dict, st: dict) -> list:
     """Full story flow with matched-arm extensions and number slots."""
     r, k = n["mean_r"], n["mean_k"]
     mt = n["meta"]
     mstat = _matched_status_phrase(st)
-    slot = (
-        "On the lab-matched arm the same contrast will be reported as "
-        "mean ± SD across sessions at the completed subsample k, with a "
-        "sign count k<sub>sign</sub>/10 (slots: Δ = ____ ± ____ cm, "
-        f"____/10; matched arm {mstat})."
-    )
+    slots = _matched_contrast_slots(st)
+    slot = f"{slots['default']} ({mstat})."
 
     P = []
     P.append(Paragraph(
@@ -100,8 +135,8 @@ def story_paragraphs(n: dict, st: dict) -> list:
         "MEC+SUB unit counts on the Report 2 v2 high-fidelity cohort, and "
         "extends decoding beyond position to the §10 target set "
         f"(wall, speed, acceleration, head direction as movement direction, "
-        f"movement state). Matched-arm status: {mstat}; its numbers are left "
-        "as slots below until a full-cohort k is written.",
+        f"movement state). Matched-arm status: {mstat}; contrast numbers "
+        f"below are session means after median-over-k.",
         BODY,
     ))
 
@@ -173,7 +208,10 @@ def story_paragraphs(n: dict, st: dict) -> list:
             f"{n['r_raw_lag_raw_k']}/5). But the Kalman state model improved "
             f"on history alone ({n['r_lds_raw_lag']}, {n['r_lds_raw_lag_k']}/5), "
             f"and under the kNN readout that increment grew to "
-            f"{n['k_lds_raw_lag']} ({n['k_lds_raw_lag_k']}/5). {slot}"
+            f"{n['k_lds_raw_lag']} ({n['k_lds_raw_lag_k']}/5). "
+            f"{_slot_for(slots, 'ridge', 'lds_minus_pca')} "
+            f"({_slot_for(slots, 'ridge', 'raw_lag_minus_raw')}; "
+            f"{_slot_for(slots, 'ridge', 'lds_minus_raw_lag')})."
         ).replace("+-", "−"),
         BODY,
     ))
@@ -181,7 +219,8 @@ def story_paragraphs(n: dict, st: dict) -> list:
         f"<b>2. Static nonlinear geometry gives nothing here.</b> Diffusion "
         f"maps and PCA were indistinguishable: {n['r_dm_pca']} under Ridge "
         f"({n['r_dm_pca_k']}/5 seeds favouring DM) and {n['k_dm_pca']} under "
-        f"kNN ({n['k_dm_pca_k']}/5). Isomap was no better. {slot}",
+        f"kNN ({n['k_dm_pca_k']}/5). Isomap was no better. "
+        f"{_slot_for(slots, 'ridge', 'dm_minus_pca')}.",
         BODY,
     ))
     if p8.get("has") and "lds_gb_knn_lo" in p8:
@@ -225,7 +264,8 @@ def story_paragraphs(n: dict, st: dict) -> list:
         f"linear readout worse than raw counts (PCA − raw {n['r_pca_raw']}, "
         f"{n['r_pca_raw_pos']}/5 worse) while helping kNN ({n['k_pca_raw']}, "
         f"{n['k_pca_raw_k']}/5 better). Selection chose d = 20, the top of the "
-        f"sweep, in {n['d20']}/{n['dn']} cases. {n['d_story']} {slot}",
+        f"sweep, in {n['d20']}/{n['dn']} cases. {n['d_story']} "
+        f"{_slot_for(slots, 'ridge', 'pca_minus_raw')}.",
         BODY,
     ))
     P.append(Paragraph(

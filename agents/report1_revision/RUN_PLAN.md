@@ -406,12 +406,10 @@ Artifact: `outputs/report1_revision/draft/STEP1_integrity.json`.
 
 ### STEP 2 — posthoc (`r1posthoc`)
 
-**Launched 2026-10-19 ~11:26** — `tmux r1posthoc`,
-`run_posthoc --all-completed --max-workers 6`, nice 19, log
-`logs/posthoc_20261019.log`. Skip-if-done on
-`session_report_posthoc.json` with raw_smooth+lds_smooth+gpfa_causal.
-(A13 on EMA/gpfa_causal rows matches Report 2: left null in runner; verify
-row presence + status=ok.)
+**Done 2026-10-19** — `POSTHOC_EXIT n_ok=100 n_fail=0 n_skip=0`
+(`logs/posthoc_20261019.log`). Every unit has `raw_smooth`, `lds_smooth`,
+`gpfa_causal` rows with `status=ok`. `a13_status` left **null** on those
+three methods (Report 2 `posthoc_smooth.py` parity).
 
 ### STEP 3 — lab MEC+SUB (`r1labhf`)
 
@@ -421,12 +419,22 @@ parallelism; MEC+SUB-only ≤ that (subset of HF allowlist). Outputs
 **Launched 2026-10-19 ~11:29** — RO adapter @ 9730510 via importlib
 (`regions={MEC,SUB}`), `HIPPO_ALLOW_DIRTY_REAL_DATA=1`, ≤6 workers, log
 `logs/labhf_20261019.log`. Do not touch `r2v2` / `r4a_ladder`.
+**In progress** at STEP 5 ship — Fig 7 row waits on completion.
 
 ### STEP 4 — aggregation
 
 **Script committed** `c5d9d6e` (`aggregate_matched.py`) before first run.
-Run after STEP 2 exits.
+**Done** after STEP 2: tidy tables under `outputs/report1_revision/aggregates/`
+(`data_errors*.csv`, `data_contrast_signs.csv`, `data_secondary*.csv`,
+`data_derived_controls*.csv`). Schema: `unit` = session; `animal` column;
+median over k per session; sign counts over sessions and 6 animals;
+normalized error vs train-mean floor; five position contrasts.
 
 ### STEP 5 — figures
 
-Pending (Fig 7 waits on `r1labhf`).
+**Done 2026-10-19 (except Fig 7)** — matched rows Figs 2–6 and 8 filled
+(`figures_matched.py` + `compose_v3`); captions `matched_mode: filled` with
+status line `k = 10`; story slots from tidy contrast table; draft
+`reports/report1/report1_revision_draft_2026-10-19.pdf` (10 pages);
+number audit **PASS 15/15**; ID/hash grep clean; SHA256SUMS refreshed
+(no `1b8c513f`). Fig 7 waits on `r1labhf`.
