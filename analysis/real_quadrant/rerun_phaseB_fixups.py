@@ -12,6 +12,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+# Avoid OpenBLAS/OMP oversubscription under ProcessPoolExecutor.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
