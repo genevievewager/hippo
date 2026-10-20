@@ -119,6 +119,7 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
     )
 
     cfg = load_quadrant_n5_yaml()
+    from realtime.quadrant_n5_run import ridge_alpha_grid
     a13cfg = (cfg.get("audits") or {}).get("a13") or {}
     n_shifts = int(a13cfg.get("n_shifts", 5))
     lo = float(a13cfg.get("shift_frac_lo", 0.25))
@@ -128,8 +129,8 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
     meta = json.loads((cache_dir / "meta.json").read_text())
     latent_dims = list(meta.get("latent_dims") or [3, 5, 10, 20, 40, 80])
     nested_fit_d = meta.get("nested_fit_d")
-    alphas = list((cfg.get("decoders") or {}).get("ridge_alphas") or [0.1, 1, 10, 100, 1000])
-    ks = list((cfg.get("decoders") or {}).get("knn_ks") or [5, 10, 20, 40])
+    alphas = [float(a) for a in ridge_alpha_grid(cfg)]
+    ks = [int(k) for k in cfg["decoders"]["knn_k"]]
 
     methods = list(results.get("methods") or [])
     results["class_merge"] = {
