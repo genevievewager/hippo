@@ -201,3 +201,68 @@ def test_build_table_and_cache_decode_roundtrip(tmp_path):
     assert dec["a5"]["status"] == "PASS"
     assert np.isfinite(dec["ridge"]["normalized_error"])
     assert "ridge_ema" in dec and dec["ridge_ema"]["tau_s"] in (0.1, 0.25, 0.5, 1.0, 2.0)
+
+
+def test_learned_vs_analytic_derived_perfect_and_shrunk():
+    """On perfect decode, learned ≈ analytic; on shrunk xy, analytic is biased."""
+    from analysis.real_quadrant.secondary_decode import (
+        learned_beyond_position,
+        beyond_position_control,
+    )
+
+    rng = np.random.default_rng(0)
+    poly = _square_poly(50)
+    n = 600
+    t = np.arange(n) * 0.05
+    # uniform-ish points inside square
+    xy = rng.uniform(-40, 40, size=(n, 2))
+    dist = distance_to_polygon_edges(xy[:, 0], xy[:, 1], poly)
+    bins = wall_distance_bin(dist)
+    train_ok = np.zeros(n, dtype=bool)
+    train_ok[:400] = True
+    eval_mask = ~train_ok
+    eval_index = np.where(eval_mask)[0]
+
+    # Perfect decode: OOF train = true; test = true
+    learn = learned_beyond_position(
+        xy, xy[eval_index], dist, bins, train_ok, eval_index, t, polygon_xy_local=poly,
+    )
+    analytic = beyond_position_control(xy[eval_index], dist, bins, poly, eval_index)
+    # both should be near floor (near-zero MAE)
+    assert learn["derived_distance_mae"] < 2.0
+    assert analytic["derived_distance_mae"] < 1e-6 or analytic["derived_distance_mae"] < 2.0
+    # agree within a few cm on median absolute difference of predictions
+    d_l = np.asarray(learn["pred_wall_dist"], float)
+    d_a = np.asarray(analytic["pred_wall_dist"], float)
+    assert float(np.median(np.abs(d_l - d_a))) < 3.0
+
+    # Shrunk decode toward origin (centre-pull)
+    xy_hat = 0.4 * xy
+    learn_s = learned_beyond_position(
+        xy_hat, xy_hat[eval_index], dist, bins, train_ok, eval_index, t,
+        polygon_xy_local=poly,
+    )
+    analytic_s = beyond_position_control(xy_hat[eval_index], dist, bins, poly, eval_index)
+    # analytic maps shrunk points → larger wall distance (biased high toward centre)
+    # true centre dist ~50; shrunk 0.4*point near edge is still somewhat inward
+    # learned should have lower MAE than analytic on shrunk decode
+    assert learn_s["derived_distance_mae"] < analytic_s["derived_distance_mae"]
+    # analytic bias: mean predicted dist systematically above true on eval
+    d_true = dist[eval_index]
+    bias_a = float(np.nanmean(analytic_s["pred_wall_dist"] - d_true))
+    bias_l = float(np.nanmean(learn_s["pred_wall_dist"] - d_true))
+    assert abs(bias_l) < abs(bias_a)
+
+
+def test_logreg_no_multi_class_arg_runs():
+    """sklearn 1.9+: LogisticRegression without multi_class must fit."""
+    import sklearn
+    from analysis.real_quadrant.secondary_metrics import fit_predict_logreg
+
+    rng = np.random.default_rng(2)
+    Z = rng.normal(size=(80, 4))
+    y = rng.integers(0, 3, size=80)
+    pred = fit_predict_logreg(Z[:60], y[:60], Z[60:])
+    assert pred.shape == (20,)
+    assert set(pred.tolist()).issubset({0, 1, 2})
+    print(f"sklearn.__version__={sklearn.__version__}", flush=True)

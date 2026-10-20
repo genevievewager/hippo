@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 SPEED_WINDOW_S = 0.250
+SPEED_1S_WINDOW_S = 1.0  # exploratory speed from 1 s-smoothed Δxy (fixed before results)
 WALL_NEAR_CM = 10.0
 WALL_MID_CM = 30.0
 SPEED_STILL = 2.0
@@ -281,6 +282,8 @@ def build_secondary_target_table(
     wall_bin = wall_distance_bin(dist)
     speed = position_derived_speed(x, y, times, window_s=SPEED_WINDOW_S)
     speed[~valid] = np.nan
+    speed_1s = position_derived_speed(x, y, times, window_s=SPEED_1S_WINDOW_S)
+    speed_1s[~valid] = np.nan
     accel = acceleration_from_speed(speed, times)
     accel[~valid] = np.nan
     move = movement_state_from_speed(speed)
@@ -301,6 +304,7 @@ def build_secondary_target_table(
         "distance_to_wall": dist,
         "wall_distance_bin": wall_bin,
         "speed": speed,
+        "speed_1s": speed_1s,
         "acceleration": accel,
         "movement_state": move,
         "head_direction_sincos": hd_sc,
@@ -308,8 +312,10 @@ def build_secondary_target_table(
         "pc_v": pc_v,
         "valid": valid,
         "speed_window_s": SPEED_WINDOW_S,
+        "speed_1s_window_s": SPEED_1S_WINDOW_S,
         "definitions": {
             "speed": "250ms_backward_position_delta",
+            "speed_1s": "1s_backward_position_delta_exploratory",
             "pc_v": "tracker_V_sensitivity_only",
             "wall_bins_cm": [0, WALL_NEAR_CM, WALL_MID_CM, None],
             "move_bins_cm_s": [0, SPEED_STILL, SPEED_SLOW, None],

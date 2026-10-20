@@ -413,6 +413,7 @@ def decode_target_from_cache(
         pred_k = fit_predict_knn_clf(Z[mtr], y[mtr], Z[mte], min(k, int(mtr.sum())))
         sc_r = categorical_chance_normalized(pred_r, y[mte])
         sc_k = categorical_chance_normalized(pred_k, y[mte])
+        classes = sorted(np.unique(y[mtr].astype(int)).tolist())
         out = {
             "kind": kind,
             "ridge": sc_r,
@@ -423,7 +424,14 @@ def decode_target_from_cache(
             "pred_ridge": pred_r,
             "pred_knn": pred_k,
             "eval_index": np.where(mte)[0],
+            "confusion_ridge": confusion_row_normalized(
+                y[mte].astype(int), pred_r, classes,
+            ),
+            "confusion_knn": confusion_row_normalized(
+                y[mte].astype(int), pred_k, classes,
+            ),
         }
+
         if apply_ema:
             proba_r, classes_r = fit_predict_logreg_proba(Z[mtr], y[mtr], Z)
             proba_k, classes_k = fit_predict_knn_clf_proba(
@@ -437,6 +445,12 @@ def decode_target_from_cache(
                 proba_k, y, times, train_ok, eval_mask,
                 kind="categorical", taus_s=ema_taus_s, classes=classes_k,
             )
+            for ek, cls in (("ridge_ema", classes_r), ("knn_ema", classes_k)):
+                pe = out[ek].get("pred_eval")
+                if pe is not None:
+                    out[ek]["confusion"] = confusion_row_normalized(
+                        y[mte].astype(int), pe, list(cls),
+                    )
     elif kind == "circular":
         mtr = train_ok & np.isfinite(y).all(1)
         mte = eval_mask & np.isfinite(y).all(1)
@@ -526,7 +540,7 @@ def beyond_position_control(
     polygon_xy_local: np.ndarray,
     eval_index: np.ndarray,
 ) -> dict[str, Any]:
-    """Direct wall targets vs wall derived from decoded position."""
+    """Analytic beyond-position: wall from decoded xy (centre-pull biased)."""
     x_hat = pred_xy[:, 0]
     y_hat = pred_xy[:, 1]
     d_hat, b_hat = derived_wall_from_xy(x_hat, y_hat, polygon_xy_local)
@@ -534,13 +548,18 @@ def beyond_position_control(
     b_true = y_wall_bin[eval_index]
     ok = np.isfinite(d_hat) & np.isfinite(d_true)
     dist_mae = float(np.median(np.abs(d_hat[ok] - d_true[ok]))) if ok.any() else float("nan")
+    # floor = train-median constant on eval_index's session train — caller may
+    # normalize; here return raw MAE + chance-normalized bin.
     okb = np.isfinite(b_hat) & np.isfinite(b_true)
     bin_ba = categorical_chance_normalized(
         b_hat[okb].astype(int), b_true[okb].astype(int),
-    ) if okb.any() else {"balanced_accuracy": float("nan")}
+    ) if okb.any() else {"balanced_accuracy": float("nan"), "normalized_error": float("nan")}
     return {
+        "label": "analytic (centre-pull biased)",
         "derived_distance_mae": dist_mae,
         "derived_wall_bin": bin_ba,
+        "pred_wall_dist": d_hat,
+        "pred_wall_bin": b_hat,
     }
 
 
@@ -553,11 +572,212 @@ def beyond_speed_control(
     move_true = y_move[eval_index]
     ok = np.isfinite(move_hat) & np.isfinite(move_true)
     if not ok.any():
-        return {"derived_movement_state": {"balanced_accuracy": float("nan")}}
+        return {
+            "label": "analytic (centre-pull biased)",
+            "derived_movement_state": {
+                "balanced_accuracy": float("nan"), "normalized_error": float("nan"),
+            },
+        }
     return {
+        "label": "analytic (centre-pull biased)",
         "derived_movement_state": categorical_chance_normalized(
             move_hat[ok].astype(int), move_true[ok].astype(int),
         ),
+        "pred_movement_state": move_hat,
+    }
+
+
+def oof_ridge_predict(
+    Z: np.ndarray,
+    y: np.ndarray,
+    train_ok: np.ndarray,
+    times: np.ndarray,
+    *,
+    alpha: float = 1000.0,
+    n_blocks: int = 5,
+    gap_s: float = 0.5,
+) -> np.ndarray:
+    """Out-of-fold Ridge predictions on training blocks (full-length array).
+
+    Non-train rows are NaN. Used to build cross-fitted decoded position/speed
+    for the learned derived baseline without touching the test block.
+    """
+    Z = np.asarray(Z, dtype=float)
+    y = np.asarray(y, dtype=float)
+    train_ok = np.asarray(train_ok, dtype=bool)
+    times = np.asarray(times, dtype=float)
+    if y.ndim == 1:
+        y_dim = 1
+        y_use = y.reshape(-1, 1)
+        finite = np.isfinite(y)
+    else:
+        y_dim = y.shape[1]
+        y_use = y
+        finite = np.isfinite(y).all(1)
+    out = np.full((len(Z), y_dim), np.nan, dtype=float)
+    m = train_ok & finite
+    idx = np.where(m)[0]
+    if len(idx) < 20:
+        return out.ravel() if y_dim == 1 else out
+    times_tr = times[idx]
+    folds = inner_cv_block_masks(times_tr, n_blocks=int(n_blocks), gap_s=float(gap_s))
+    for tr_rel, va_rel in folds:
+        tr_abs = idx[tr_rel]
+        va_abs = idx[va_rel]
+        if len(tr_abs) < 10 or len(va_abs) < 5:
+            continue
+        pred = fit_predict_ridge_scaled(
+            Z[tr_abs], y_use[tr_abs], Z[va_abs], float(alpha),
+        )
+        pred = np.asarray(pred, dtype=float)
+        if pred.ndim == 1:
+            pred = pred.reshape(-1, 1)
+        out[va_abs] = pred
+    return out.ravel() if y_dim == 1 else out
+
+
+def _select_knn_k_xy(
+    X: np.ndarray,
+    y: np.ndarray,
+    times: np.ndarray,
+    *,
+    kind: TargetKind,
+    ks: Sequence[int] = (5, 10, 20, 40),
+    n_blocks: int = 5,
+    gap_s: float = 0.5,
+) -> int:
+    """Inner-CV k for kNN g(xy)->target on OOF training rows only."""
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=float)
+    ok = np.isfinite(X).all(1) & (
+        np.isfinite(y) if y.ndim == 1 else np.isfinite(y).all(1)
+    )
+    idx = np.where(ok)[0]
+    if len(idx) < 30:
+        return int(min(ks[-1], max(5, len(idx) // 5)))
+    folds = inner_cv_block_masks(times[idx], n_blocks=int(n_blocks), gap_s=float(gap_s))
+    best_k, best_score = int(ks[0]), float("inf")
+    for k in ks:
+        scores = []
+        for tr_rel, va_rel in folds:
+            tr, va = idx[tr_rel], idx[va_rel]
+            kk = min(int(k), len(tr))
+            if kk < 1 or len(va) < 5:
+                continue
+            if kind == "categorical":
+                pred = fit_predict_knn_clf(X[tr], y[tr], X[va], kk)
+                sc = categorical_chance_normalized(pred, y[va].astype(int))
+                scores.append(float(sc["normalized_error"]))
+            else:
+                pred = fit_predict_knn_reg(X[tr], y[tr], X[va], kk)
+                err = np.abs(np.asarray(pred, float).ravel() - y[va].ravel())
+                scores.append(float(np.median(err[np.isfinite(err)])))
+        if scores and float(np.median(scores)) < best_score:
+            best_score = float(np.median(scores))
+            best_k = int(k)
+    return best_k
+
+
+def learned_beyond_position(
+    xy_oof_train: np.ndarray,
+    xy_test: np.ndarray,
+    y_wall_dist: np.ndarray,
+    y_wall_bin: np.ndarray,
+    train_ok: np.ndarray,
+    eval_index: np.ndarray,
+    times: np.ndarray,
+    *,
+    polygon_xy_local: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Learned g(decoded xy)->wall target (kNN; k by inner CV on OOF train)."""
+    train_ok = np.asarray(train_ok, dtype=bool)
+    y_d = np.asarray(y_wall_dist, dtype=float)
+    y_b = np.asarray(y_wall_bin, dtype=float)
+    Xtr = np.asarray(xy_oof_train, dtype=float)
+    Xte = np.asarray(xy_test, dtype=float)
+    mtr = train_ok & np.isfinite(Xtr).all(1) & np.isfinite(y_d)
+    # continuous wall distance
+    k_d = _select_knn_k_xy(Xtr[mtr], y_d[mtr], times[mtr], kind="continuous")
+    d_hat = fit_predict_knn_reg(Xtr[mtr], y_d[mtr], Xte, min(k_d, int(mtr.sum())))
+    d_true = y_d[eval_index]
+    ok = np.isfinite(d_hat) & np.isfinite(d_true)
+    # floor from train median constant
+    floor_c = float(np.median(y_d[mtr]))
+    floor_err = float(np.median(np.abs(y_d[mtr] - floor_c)))
+    der_err = float(np.median(np.abs(d_hat[ok] - d_true[ok]))) if ok.any() else float("nan")
+    der_ne = float(der_err / floor_err) if floor_err > 0 else float("nan")
+    # categorical wall bin
+    mtr_b = train_ok & np.isfinite(Xtr).all(1) & np.isfinite(y_b)
+    k_b = _select_knn_k_xy(Xtr[mtr_b], y_b[mtr_b], times[mtr_b], kind="categorical")
+    b_hat = fit_predict_knn_clf(Xtr[mtr_b], y_b[mtr_b], Xte, min(k_b, int(mtr_b.sum())))
+    b_true = y_b[eval_index]
+    okb = np.isfinite(b_true)
+    bin_sc = categorical_chance_normalized(
+        b_hat[okb].astype(int), b_true[okb].astype(int),
+    ) if okb.any() else {"balanced_accuracy": float("nan"), "normalized_error": float("nan")}
+    return {
+        "label": "learned",
+        "knn_k_distance": int(k_d),
+        "knn_k_bin": int(k_b),
+        "derived_distance_mae": der_err,
+        "derived_distance_normalized_error": der_ne,
+        "derived_wall_bin": bin_sc,
+        "pred_wall_dist": np.asarray(d_hat, float),
+        "pred_wall_bin": np.asarray(b_hat, int),
+    }
+
+
+def learned_beyond_speed(
+    speed_oof_train: np.ndarray,
+    speed_test: np.ndarray,
+    y_move: np.ndarray,
+    train_ok: np.ndarray,
+    eval_index: np.ndarray,
+    times: np.ndarray,
+) -> dict[str, Any]:
+    """Learned g(decoded speed)->movement_state (kNN clf; k by inner CV)."""
+    train_ok = np.asarray(train_ok, dtype=bool)
+    y_m = np.asarray(y_move, dtype=float)
+    Xtr = np.asarray(speed_oof_train, dtype=float).reshape(-1, 1)
+    Xte = np.asarray(speed_test, dtype=float).reshape(-1, 1)
+    mtr = train_ok & np.isfinite(Xtr[:, 0]) & np.isfinite(y_m)
+    k = _select_knn_k_xy(Xtr[mtr], y_m[mtr], times[mtr], kind="categorical")
+    move_hat = fit_predict_knn_clf(Xtr[mtr], y_m[mtr], Xte, min(k, int(mtr.sum())))
+    move_true = y_m[eval_index]
+    ok = np.isfinite(move_true)
+    sc = categorical_chance_normalized(
+        move_hat[ok].astype(int), move_true[ok].astype(int),
+    ) if ok.any() else {"balanced_accuracy": float("nan"), "normalized_error": float("nan")}
+    return {
+        "label": "learned",
+        "knn_k": int(k),
+        "derived_movement_state": sc,
+        "pred_movement_state": np.asarray(move_hat, int),
+    }
+
+
+def confusion_row_normalized(
+    y_true: np.ndarray, y_pred: np.ndarray, classes: Sequence[int] | None = None,
+) -> dict[str, Any]:
+    """Row-normalized confusion matrix (rows = true)."""
+    y_true = np.asarray(y_true).astype(int)
+    y_pred = np.asarray(y_pred).astype(int)
+    if classes is None:
+        classes = sorted(set(y_true.tolist()) | set(y_pred.tolist()))
+    classes = list(classes)
+    k = len(classes)
+    idx = {c: i for i, c in enumerate(classes)}
+    cm = np.zeros((k, k), dtype=float)
+    for yt, yp in zip(y_true, y_pred):
+        if yt in idx and yp in idx:
+            cm[idx[yt], idx[yp]] += 1.0
+    row = cm.sum(axis=1, keepdims=True)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cm_n = np.where(row > 0, cm / row, 0.0)
+    return {
+        "classes": classes,
+        "counts": cm.tolist(),
+        "row_normalized": cm_n.tolist(),
     }
 
 

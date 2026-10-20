@@ -156,9 +156,9 @@ def fit_predict_logreg(
     scaler = StandardScaler()
     Ztr_s = scaler.fit_transform(Ztr)
     Zte_s = scaler.transform(Zte)
+    # lbfgs is multinomial by default (sklearn ≥1.5 dropped multi_class=)
     clf = LogisticRegression(
         max_iter=500,
-        multi_class="multinomial",
         solver="lbfgs",
         random_state=0,
     )
@@ -175,7 +175,6 @@ def fit_predict_logreg_proba(
     Zte_s = scaler.transform(Zte)
     clf = LogisticRegression(
         max_iter=500,
-        multi_class="multinomial",
         solver="lbfgs",
         random_state=0,
     )
