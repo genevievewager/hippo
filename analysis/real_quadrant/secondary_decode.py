@@ -347,8 +347,10 @@ def select_hparams_from_fold_cache(
         return float(np.median(meds)) if meds else float("inf")
 
     best_d, best_a, best_med = dims[0], float(alphas[0]), float("inf")
+    # categorical logreg ignores alpha — evaluate once per d
+    alpha_grid = [float(alphas[0])] if kind == "categorical" else [float(a) for a in alphas]
     for d in dims:
-        for a in alphas:
+        for a in alpha_grid:
             med = _ridge_score(d, float(a))
             if med < best_med or (
                 med == best_med and (
@@ -645,6 +647,7 @@ def _select_knn_k_xy(
     ks: Sequence[int] = (5, 10, 20, 40),
     n_blocks: int = 5,
     gap_s: float = 0.5,
+    max_n: int = 4000,
 ) -> int:
     """Inner-CV k for kNN g(xy)->target on OOF training rows only."""
     X = np.asarray(X, dtype=float)
@@ -655,6 +658,10 @@ def _select_knn_k_xy(
     idx = np.where(ok)[0]
     if len(idx) < 30:
         return int(min(ks[-1], max(5, len(idx) // 5)))
+    # subsample for k-selection speed (full fit still uses all rows)
+    if len(idx) > max_n:
+        rng = np.random.default_rng(0)
+        idx = np.sort(rng.choice(idx, size=max_n, replace=False))
     folds = inner_cv_block_masks(times[idx], n_blocks=int(n_blocks), gap_s=float(gap_s))
     best_k, best_score = int(ks[0]), float("inf")
     for k in ks:
