@@ -158,6 +158,18 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
             continue
         Z_full = np.asarray(final["Z"], float)
 
+        # seed d from an existing continuous target (target-independent latents);
+        # categorical still selects k via fold cache on a short dim list
+        seed_d = None
+        for seed_t in ("distance_to_wall", "speed", "pc_v"):
+            hp0 = ((method_out.get(seed_t) or {}).get("hparams") or {})
+            if hp0.get("primary_d") is not None or method in ("raw", "raw_lag"):
+                seed_d = hp0.get("primary_d")
+                seed_alpha = float(hp0.get("ridge_alpha") or 1000.0)
+                break
+        else:
+            seed_alpha = 1000.0
+
         # --- categorical targets ---
         for tname, y_t, meta_c in (
             ("wall_distance_bin", wall_bin, wall_meta),
@@ -167,15 +179,26 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
                 method_out[tname] = {"skipped": True, "reason": meta_c}
                 continue
             try:
+                # restrict d grid: seed ± neighbors (or raw None)
+                if method in ("raw", "raw_lag"):
+                    dims_use = [None]
+                elif seed_d is not None:
+                    nearby = sorted({
+                        int(d) for d in latent_dims
+                        if abs(int(d) - int(seed_d)) <= max(int(seed_d), 10) // 2
+                        or int(d) == int(seed_d)
+                    } | {int(seed_d)})
+                    dims_use = nearby[:5] if nearby else [int(seed_d)]
+                else:
+                    dims_use = [int(d) for d in latent_dims if int(d) <= 40][:5]
                 hp = select_hparams_from_fold_cache(
                     cache_dir, method, y_t, train_ok,
-                    latent_dims=latent_dims,
+                    latent_dims=[d for d in dims_use if d is not None] or [2, 3, 5],
                     nested_fit_d=(None if method in ("raw", "raw_lag") else nested_fit_d),
-                    alphas=alphas, ks=ks, kind="categorical",
+                    alphas=[seed_alpha], ks=ks, kind="categorical",
                 )
-                # raw / raw_lag: no fold cache — use final Z with d=None
-                if method in ("raw", "raw_lag") and hp.get("primary_d") is None:
-                    pass
+                if method in ("raw", "raw_lag"):
+                    hp["primary_d"] = None
                 dec = decode_target_from_cache(
                     cache_dir, method, y_t, train_ok, eval_mask,
                     kind="categorical", hparams=hp, times=decode_times,
@@ -197,18 +220,20 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
             except Exception as exc:
                 method_out[tname] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-        # --- speed_1s exploratory ---
+        # --- speed_1s exploratory (reuse speed d/alpha/k; retune EMA τ only) ---
         try:
             y_s1 = targets["speed_1s"]
-            hp = select_hparams_from_fold_cache(
-                cache_dir, method, y_s1, train_ok,
-                latent_dims=latent_dims,
-                nested_fit_d=(None if method in ("raw", "raw_lag") else nested_fit_d),
-                alphas=alphas, ks=ks, kind="continuous",
-            )
+            hp_speed = dict((method_out.get("speed") or {}).get("hparams") or {})
+            if not hp_speed:
+                hp_speed = select_hparams_from_fold_cache(
+                    cache_dir, method, y_s1, train_ok,
+                    latent_dims=[int(d) for d in latent_dims if int(d) <= 40][:5] or [5, 10, 20],
+                    nested_fit_d=(None if method in ("raw", "raw_lag") else nested_fit_d),
+                    alphas=alphas[::3] or [1.0, 100.0, 1000.0], ks=ks, kind="continuous",
+                )
             dec = decode_target_from_cache(
                 cache_dir, method, y_s1, train_ok, eval_mask,
-                kind="continuous", hparams=hp, times=decode_times,
+                kind="continuous", hparams=hp_speed, times=decode_times,
                 shift_fracs=shift_fracs, pass_min=pass_min,
                 apply_ema=True, ema_taus_s=EMA_TAUS_S,
             )
