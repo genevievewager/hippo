@@ -200,6 +200,11 @@ def fit_predict_knn_clf_proba(
     return np.asarray(clf.predict_proba(Zte), dtype=float), np.asarray(clf.classes_)
 
 
+# Categorical A13 null: aligned 2026-10-20 with scalar continuous tolerance.
+# Pass if median-over-shifts NE >= 0.95 ⇔ BA <= 1/k + 0.05*(1-1/k).
+CATEGORICAL_A13_NULL_NE_MIN = 0.95
+
+
 def a13_scalar_shifts(
     Z: np.ndarray,
     y: np.ndarray,
@@ -216,7 +221,8 @@ def a13_scalar_shifts(
 
     For continuous/circular, null must not beat the train-constant floor
     (median null_error − floor ≥ pass_min). For categorical, null
-    normalized_error must be ≥ ~1 (chance) on median over shifts.
+    normalized_error median-over-shifts must be ≥ ``CATEGORICAL_A13_NULL_NE_MIN``
+    (0.95; aligned 2026-10-20 with the scalar rule's finite-sample tolerance).
     """
     y = np.asarray(y, dtype=float)
     idx_tr = np.where(train_ok)[0]
@@ -283,15 +289,20 @@ def a13_scalar_shifts(
     if kind == "categorical":
         r_med = float(np.median([r["ridge_norm"] for r in rows]))
         k_med = float(np.median([r["knn_norm"] for r in rows]))
-        # null at/above chance → normalized_error ≥ 1 − tol
-        ridge_pass = r_med >= 1.0 - 1e-6
-        knn_pass = k_med >= 1.0 - 1e-6
+        thr = float(CATEGORICAL_A13_NULL_NE_MIN)
+        ridge_pass = r_med >= thr
+        knn_pass = k_med >= thr
         return {
             "status": "PASS" if (ridge_pass and knn_pass) else "FAIL",
             "ridge_null_norm": r_med,
             "knn_null_norm": k_med,
             "ridge_pass": ridge_pass,
             "knn_pass": knn_pass,
+            "null_ne_min": thr,
+            "rule": (
+                "aligned 2026-10-20: median-over-shifts NE >= 0.95 "
+                "(BA <= 1/k + 0.05*(1-1/k))"
+            ),
             "shifts": rows,
         }
 

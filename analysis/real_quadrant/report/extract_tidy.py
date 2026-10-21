@@ -22,6 +22,19 @@ REPO = Path(__file__).resolve().parents[3]
 M3 = REPO / "outputs" / "real_quadrant" / "m3"
 ROOM = M3 / "room_A"
 
+
+def configure_m3_root(m3_root: Path | str | None = None) -> None:
+    """Re-point frozen M3 artifacts (v1 ``m3`` or v2 ``m3_v2``). Never writes."""
+    global M3, ROOM
+    if m3_root is None:
+        return
+    M3 = Path(m3_root)
+    if not M3.is_absolute():
+        M3 = REPO / M3
+    ROOM = M3 / "room_A"
+    if not ROOM.is_dir():
+        raise FileNotFoundError(f"ROOM missing: {ROOM}")
+
 REPS_REAL = [
     "raw", "raw_smooth", "raw_lag",
     "pca", "pca_smooth", "dm", "dm_smooth",
@@ -567,10 +580,17 @@ def _skaggs_info(rate: np.ndarray, occ: np.ndarray) -> float:
 
 
 def build_rate_maps_and_causal(example_session: str) -> tuple[list[dict], pd.DataFrame]:
-    """Train-only rate maps (spat-info among split-half-stable) + causal feature traces."""
+    """Train-only rate maps (spat-info among split-half-stable) + causal feature traces.
+
+    Spike→frame assignment uses the contiguous parent timeline + ``train_ok``
+    keep mask (Report 4a fix): excluded-frame spikes are dropped, not assigned
+    to the last kept frame.
+    """
     from analysis.real_quadrant.adapter import (
         causal_count_matrix,
         load_units_and_spikes,
+        spike_frame_indices,
+        spike_positions,
         window_count_matrix,
     )
 
@@ -581,8 +601,8 @@ def build_rate_maps_and_causal(example_session: str) -> tuple[list[dict], pd.Dat
     root = Path(os.environ["HIPPO_DATA_ROOT"])
     unit_ids, spike_times, _units_df = load_units_and_spikes(root / example_session)
 
-    t_train = times[train_ok]
     y_train = y[train_ok]
+    train_idx = np.flatnonzero(train_ok)
     dt = float(np.median(np.diff(times))) if len(times) > 1 else 0.05
     xmin, xmax = float(np.nanmin(y_train[:, 0])), float(np.nanmax(y_train[:, 0]))
     ymin, ymax = float(np.nanmin(y_train[:, 1])), float(np.nanmax(y_train[:, 1]))
@@ -592,38 +612,37 @@ def build_rate_maps_and_causal(example_session: str) -> tuple[list[dict], pd.Dat
     occ_s = occ_counts.astype(float) * dt
     min_occ_bins = occ_s >= MIN_OCC_S
 
-    mid = len(t_train) // 2
-    halves = [np.arange(0, mid), np.arange(mid, len(t_train))]
+    mid = len(train_idx) // 2
+    half_masks = [
+        np.isin(np.arange(len(times)), train_idx[:mid]),
+        np.isin(np.arange(len(times)), train_idx[mid:]),
+    ]
 
     scored: list[tuple[float, float, int, int, np.ndarray]] = []
     for j, (uid, st) in enumerate(zip(unit_ids, spike_times)):
         st = np.asarray(st, float)
-        if len(t_train) == 0:
+        if int(train_ok.sum()) == 0:
             continue
-        t0, t1 = float(t_train[0]), float(t_train[-1])
-        st_tr = st[(st >= t0) & (st <= t1)]
-        if st_tr.size < 50:
+        # Parent timeline + keep: drops spikes on excluded frames
+        idx = spike_frame_indices(st, times, keep=train_ok)
+        if idx.size < 50:
             continue
-        idx = np.clip(np.searchsorted(t_train, st_tr, side="right") - 1, 0, len(t_train) - 1)
-        counts, _, _ = np.histogram2d(
-            y_train[idx, 0], y_train[idx, 1], bins=[xedges, yedges],
-        )
+        sp = spike_positions(st, times, y, keep=train_ok)
+        counts, _, _ = np.histogram2d(sp[:, 0], sp[:, 1], bins=[xedges, yedges])
         with np.errstate(invalid="ignore", divide="ignore"):
             rate = np.where(occ_s > 0, counts / occ_s, np.nan)
         rate = np.where(min_occ_bins, rate, np.nan)
         # split-half stability on occupancy-normalized maps
         half_maps = []
         ok = True
-        for h in halves:
-            yh = y_train[h]
-            # spikes whose nearest train index is in this half
-            in_h = np.isin(idx, h)
-            if in_h.sum() < 10:
+        for hmask in half_masks:
+            yh = y[hmask]
+            idx_h = spike_frame_indices(st, times, keep=hmask)
+            if idx_h.size < 10:
                 ok = False
                 break
-            c_h, _, _ = np.histogram2d(
-                y_train[idx[in_h], 0], y_train[idx[in_h], 1], bins=[xedges, yedges],
-            )
+            sp_h = y[idx_h]
+            c_h, _, _ = np.histogram2d(sp_h[:, 0], sp_h[:, 1], bins=[xedges, yedges])
             occ_h, _, _ = np.histogram2d(yh[:, 0], yh[:, 1], bins=[xedges, yedges])
             occ_h_s = occ_h.astype(float) * dt
             with np.errstate(invalid="ignore", divide="ignore"):
@@ -929,6 +948,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--anon", action="store_true")
+    ap.add_argument(
+        "--m3-root", type=Path, default=None,
+        help="Frozen M3 dir (default: outputs/real_quadrant/m3). Use m3_v2 for Report 2 v2.",
+    )
     a = ap.parse_args()
+    configure_m3_root(a.m3_root)
     meta = write_all(a.out, anon=a.anon)
     print("wrote", a.out, "n_animals", meta["n_animals"], "example", meta["example_session"])

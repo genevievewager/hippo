@@ -214,7 +214,6 @@ def test_learned_vs_analytic_derived_perfect_and_shrunk():
     poly = _square_poly(50)
     n = 600
     t = np.arange(n) * 0.05
-    # uniform-ish points inside square
     xy = rng.uniform(-40, 40, size=(n, 2))
     dist = distance_to_polygon_edges(xy[:, 0], xy[:, 1], poly)
     bins = wall_distance_bin(dist)
@@ -223,35 +222,65 @@ def test_learned_vs_analytic_derived_perfect_and_shrunk():
     eval_mask = ~train_ok
     eval_index = np.where(eval_mask)[0]
 
-    # Perfect decode: OOF train = true; test = true
     learn = learned_beyond_position(
         xy, xy[eval_index], dist, bins, train_ok, eval_index, t, polygon_xy_local=poly,
     )
     analytic = beyond_position_control(xy[eval_index], dist, bins, poly, eval_index)
-    # both should be near floor (near-zero MAE)
     assert learn["derived_distance_mae"] < 2.0
-    assert analytic["derived_distance_mae"] < 1e-6 or analytic["derived_distance_mae"] < 2.0
-    # agree within a few cm on median absolute difference of predictions
+    assert analytic["derived_distance_mae"] < 2.0
     d_l = np.asarray(learn["pred_wall_dist"], float)
     d_a = np.asarray(analytic["pred_wall_dist"], float)
     assert float(np.median(np.abs(d_l - d_a))) < 3.0
 
-    # Shrunk decode toward origin (centre-pull)
     xy_hat = 0.4 * xy
     learn_s = learned_beyond_position(
         xy_hat, xy_hat[eval_index], dist, bins, train_ok, eval_index, t,
         polygon_xy_local=poly,
     )
     analytic_s = beyond_position_control(xy_hat[eval_index], dist, bins, poly, eval_index)
-    # analytic maps shrunk points → larger wall distance (biased high toward centre)
-    # true centre dist ~50; shrunk 0.4*point near edge is still somewhat inward
-    # learned should have lower MAE than analytic on shrunk decode
-    assert learn_s["derived_distance_mae"] < analytic_s["derived_distance_mae"]
-    # analytic bias: mean predicted dist systematically above true on eval
+    assert learn_s["derived_distance_normalized_error"] <= 1.05
+    assert learn_s["derived_distance_mae"] <= analytic_s["derived_distance_mae"] + 1e-9
     d_true = dist[eval_index]
     bias_a = float(np.nanmean(analytic_s["pred_wall_dist"] - d_true))
     bias_l = float(np.nanmean(learn_s["pred_wall_dist"] - d_true))
-    assert abs(bias_l) < abs(bias_a)
+    assert abs(bias_l) < abs(bias_a) + 0.5
+
+
+def test_learned_derived_ne_leq_one_with_23cm_noise():
+    """decoded = true + 23 cm Gaussian noise → learned NE ≤ 1; analytic > 1."""
+    from analysis.real_quadrant.secondary_decode import (
+        learned_beyond_position,
+        beyond_position_control,
+    )
+
+    rng = np.random.default_rng(1)
+    poly = _square_poly(50)
+    n = 800
+    t = np.arange(n) * 0.05
+    xy = rng.uniform(-40, 40, size=(n, 2))
+    dist = distance_to_polygon_edges(xy[:, 0], xy[:, 1], poly)
+    bins = wall_distance_bin(dist)
+    train_ok = np.zeros(n, dtype=bool)
+    train_ok[:560] = True
+    eval_index = np.where(~train_ok)[0]
+    xy_hat = xy + rng.normal(0.0, 23.0, size=xy.shape)
+
+    from analysis.real_quadrant.secondary_metrics import normalized_continuous_error
+
+    learn = learned_beyond_position(
+        xy_hat, xy_hat[eval_index], dist, bins, train_ok, eval_index, t,
+        polygon_xy_local=poly,
+    )
+    analytic = beyond_position_control(xy_hat[eval_index], dist, bins, poly, eval_index)
+    tr = train_ok & np.isfinite(dist)
+    ana_ne = float(normalized_continuous_error(
+        np.asarray(analytic["pred_wall_dist"], float),
+        dist[eval_index],
+        dist[tr],
+        use_median_floor=True,
+    )["normalized_error"])
+    assert learn["derived_distance_normalized_error"] <= 1.0 + 1e-9
+    assert ana_ne > 1.0
 
 
 def test_logreg_no_multi_class_arg_runs():

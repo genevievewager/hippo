@@ -638,7 +638,7 @@ def oof_ridge_predict(
     return out.ravel() if y_dim == 1 else out
 
 
-def _select_knn_k_xy(
+def _select_g_xy(
     X: np.ndarray,
     y: np.ndarray,
     times: np.ndarray,
@@ -648,8 +648,12 @@ def _select_knn_k_xy(
     n_blocks: int = 5,
     gap_s: float = 0.5,
     max_n: int = 4000,
-) -> int:
-    """Inner-CV k for kNN g(xy)->target on OOF training rows only."""
+) -> dict[str, Any]:
+    """Inner-CV select g among constant (train median / majority) and kNN.
+
+    Fit ONLY on rows provided (caller must pass OOF training-block decoded
+    features). Returns ``{"kind": "constant"|"knn", "k": int|None, ...}``.
+    """
     X = np.asarray(X, dtype=float)
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(X).all(1) & (
@@ -657,14 +661,32 @@ def _select_knn_k_xy(
     )
     idx = np.where(ok)[0]
     if len(idx) < 30:
-        return int(min(ks[-1], max(5, len(idx) // 5)))
-    # subsample for k-selection speed (full fit still uses all rows)
+        return {"kind": "constant", "k": None, "inner_cv_score": float("nan")}
     if len(idx) > max_n:
         rng = np.random.default_rng(0)
         idx = np.sort(rng.choice(idx, size=max_n, replace=False))
     folds = inner_cv_block_masks(times[idx], n_blocks=int(n_blocks), gap_s=float(gap_s))
-    best_k, best_score = int(ks[0]), float("inf")
-    for k in ks:
+
+    def _score_constant() -> float:
+        scores = []
+        for tr_rel, va_rel in folds:
+            tr, va = idx[tr_rel], idx[va_rel]
+            if len(va) < 5 or len(tr) < 5:
+                continue
+            if kind == "categorical":
+                # majority class on train fold
+                vals, cnts = np.unique(y[tr].astype(int), return_counts=True)
+                maj = int(vals[int(np.argmax(cnts))])
+                pred = np.full(len(va), maj, dtype=int)
+                sc = categorical_chance_normalized(pred, y[va].astype(int))
+                scores.append(float(sc["normalized_error"]))
+            else:
+                med = float(np.median(y[tr]))
+                err = np.abs(y[va].ravel() - med)
+                scores.append(float(np.median(err[np.isfinite(err)])))
+        return float(np.median(scores)) if scores else float("inf")
+
+    def _score_knn(k: int) -> float:
         scores = []
         for tr_rel, va_rel in folds:
             tr, va = idx[tr_rel], idx[va_rel]
@@ -679,10 +701,43 @@ def _select_knn_k_xy(
                 pred = fit_predict_knn_reg(X[tr], y[tr], X[va], kk)
                 err = np.abs(np.asarray(pred, float).ravel() - y[va].ravel())
                 scores.append(float(np.median(err[np.isfinite(err)])))
-        if scores and float(np.median(scores)) < best_score:
-            best_score = float(np.median(scores))
-            best_k = int(k)
-    return best_k
+        return float(np.median(scores)) if scores else float("inf")
+
+    const_sc = _score_constant()
+    best: dict[str, Any] = {
+        "kind": "constant", "k": None, "inner_cv_score": const_sc,
+    }
+    for k in ks:
+        sc = _score_knn(int(k))
+        # Prefer constant unless kNN clearly wins on inner CV (≥15% relative).
+        # Small CV gains often reverse on the held-out block; constant keeps NE≤1.
+        if np.isfinite(const_sc) and const_sc > 0:
+            if sc < float(const_sc) * 0.85 and sc < float(best["inner_cv_score"]):
+                best = {"kind": "knn", "k": int(k), "inner_cv_score": sc}
+        elif sc < float(best["inner_cv_score"]) - 1e-12:
+            best = {"kind": "knn", "k": int(k), "inner_cv_score": sc}
+    return best
+
+
+def _apply_g_xy(
+    g: dict[str, Any],
+    Xtr: np.ndarray,
+    ytr: np.ndarray,
+    Xte: np.ndarray,
+    *,
+    kind: TargetKind,
+) -> np.ndarray:
+    if g.get("kind") == "constant" or g.get("k") is None:
+        if kind == "categorical":
+            vals, cnts = np.unique(np.asarray(ytr).astype(int), return_counts=True)
+            maj = int(vals[int(np.argmax(cnts))])
+            return np.full(len(Xte), maj, dtype=int)
+        med = float(np.median(np.asarray(ytr, float)))
+        return np.full(len(Xte), med, dtype=float)
+    kk = min(int(g["k"]), len(Xtr))
+    if kind == "categorical":
+        return fit_predict_knn_clf(Xtr, ytr, Xte, kk)
+    return np.asarray(fit_predict_knn_reg(Xtr, ytr, Xte, kk), dtype=float).ravel()
 
 
 def learned_beyond_position(
@@ -696,41 +751,52 @@ def learned_beyond_position(
     *,
     polygon_xy_local: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Learned g(decoded xy)->wall target (kNN; k by inner CV on OOF train)."""
+    """Learned g(decoded xy)->wall target.
+
+    ``xy_oof_train`` must be out-of-fold training-block position predictions
+    (same decoding family as ``xy_test``, typically raw+EMA Ridge). g is chosen
+    by inner CV among constant (train median / majority) and kNN.
+    """
     train_ok = np.asarray(train_ok, dtype=bool)
     y_d = np.asarray(y_wall_dist, dtype=float)
     y_b = np.asarray(y_wall_bin, dtype=float)
     Xtr = np.asarray(xy_oof_train, dtype=float)
     Xte = np.asarray(xy_test, dtype=float)
     mtr = train_ok & np.isfinite(Xtr).all(1) & np.isfinite(y_d)
-    # continuous wall distance
-    k_d = _select_knn_k_xy(Xtr[mtr], y_d[mtr], times[mtr], kind="continuous")
-    d_hat = fit_predict_knn_reg(Xtr[mtr], y_d[mtr], Xte, min(k_d, int(mtr.sum())))
+    g_d = _select_g_xy(Xtr[mtr], y_d[mtr], times[mtr], kind="continuous")
+    d_hat = _apply_g_xy(g_d, Xtr[mtr], y_d[mtr], Xte, kind="continuous")
     d_true = y_d[eval_index]
-    ok = np.isfinite(d_hat) & np.isfinite(d_true)
-    # floor from train median constant
-    floor_c = float(np.median(y_d[mtr]))
-    floor_err = float(np.median(np.abs(y_d[mtr] - floor_c)))
-    der_err = float(np.median(np.abs(d_hat[ok] - d_true[ok]))) if ok.any() else float("nan")
-    der_ne = float(der_err / floor_err) if floor_err > 0 else float("nan")
-    # categorical wall bin
+    # Floor = train-median constant scored on the same eval rows (NE=1 for constant).
+    sc_d = normalized_continuous_error(
+        np.asarray(d_hat, float), np.asarray(d_true, float), y_d[mtr],
+        use_median_floor=True,
+    )
+    der_err = float(sc_d["median_error"])
+    der_ne = float(sc_d["normalized_error"])
+
     mtr_b = train_ok & np.isfinite(Xtr).all(1) & np.isfinite(y_b)
-    k_b = _select_knn_k_xy(Xtr[mtr_b], y_b[mtr_b], times[mtr_b], kind="categorical")
-    b_hat = fit_predict_knn_clf(Xtr[mtr_b], y_b[mtr_b], Xte, min(k_b, int(mtr_b.sum())))
+    g_b = _select_g_xy(Xtr[mtr_b], y_b[mtr_b], times[mtr_b], kind="categorical")
+    b_hat = _apply_g_xy(g_b, Xtr[mtr_b], y_b[mtr_b], Xte, kind="categorical")
     b_true = y_b[eval_index]
     okb = np.isfinite(b_true)
     bin_sc = categorical_chance_normalized(
-        b_hat[okb].astype(int), b_true[okb].astype(int),
+        np.asarray(b_hat, int)[okb], b_true[okb].astype(int),
     ) if okb.any() else {"balanced_accuracy": float("nan"), "normalized_error": float("nan")}
     return {
         "label": "learned",
-        "knn_k_distance": int(k_d),
-        "knn_k_bin": int(k_b),
+        "g_distance": g_d,
+        "g_bin": g_b,
+        "knn_k_distance": g_d.get("k"),
+        "knn_k_bin": g_b.get("k"),
         "derived_distance_mae": der_err,
         "derived_distance_normalized_error": der_ne,
         "derived_wall_bin": bin_sc,
         "pred_wall_dist": np.asarray(d_hat, float),
         "pred_wall_bin": np.asarray(b_hat, int),
+        "oof_note": (
+            "g fit only on OOF train-block decoded (x,y); "
+            "constant predictor is an inner-CV candidate"
+        ),
     }
 
 
@@ -742,22 +808,23 @@ def learned_beyond_speed(
     eval_index: np.ndarray,
     times: np.ndarray,
 ) -> dict[str, Any]:
-    """Learned g(decoded speed)->movement_state (kNN clf; k by inner CV)."""
+    """Learned g(decoded speed)->movement_state (constant or kNN; inner CV)."""
     train_ok = np.asarray(train_ok, dtype=bool)
     y_m = np.asarray(y_move, dtype=float)
     Xtr = np.asarray(speed_oof_train, dtype=float).reshape(-1, 1)
     Xte = np.asarray(speed_test, dtype=float).reshape(-1, 1)
     mtr = train_ok & np.isfinite(Xtr[:, 0]) & np.isfinite(y_m)
-    k = _select_knn_k_xy(Xtr[mtr], y_m[mtr], times[mtr], kind="categorical")
-    move_hat = fit_predict_knn_clf(Xtr[mtr], y_m[mtr], Xte, min(k, int(mtr.sum())))
+    g = _select_g_xy(Xtr[mtr], y_m[mtr], times[mtr], kind="categorical")
+    move_hat = _apply_g_xy(g, Xtr[mtr], y_m[mtr], Xte, kind="categorical")
     move_true = y_m[eval_index]
     ok = np.isfinite(move_true)
     sc = categorical_chance_normalized(
-        move_hat[ok].astype(int), move_true[ok].astype(int),
+        np.asarray(move_hat, int)[ok], move_true[ok].astype(int),
     ) if ok.any() else {"balanced_accuracy": float("nan"), "normalized_error": float("nan")}
     return {
         "label": "learned",
-        "knn_k": int(k),
+        "g_movement": g,
+        "knn_k": g.get("k"),
         "derived_movement_state": sc,
         "pred_movement_state": np.asarray(move_hat, int),
     }

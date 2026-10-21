@@ -64,13 +64,22 @@ from realtime.quadrant_n5 import load_quadrant_n5_yaml
 from realtime.quadrant_n5_run import _git_sha, require_clean_git_for_real_data
 
 
-def _load_pred_xy(contract: Path, method: str, n_eval: int) -> np.ndarray | None:
+def _load_pred_xy(
+    contract: Path, method: str, n_eval: int, *, prefer_smooth: bool = True,
+) -> np.ndarray | None:
+    """Load Phase A eval-block position predictions (raw+EMA Ridge preferred)."""
     pred_path = contract / "predictions.npz"
     if not pred_path.is_file():
         return None
     preds = np.load(pred_path)
-    for key in (f"pred_{method}_ridge", f"pred_{method}_smooth_ridge",
-                f"ridge_{method}", method):
+    keys = [
+        f"pred_{method}_smooth_ridge", f"pred_{method}_ridge",
+        f"ridge_{method}", method,
+    ]
+    if not prefer_smooth:
+        keys = [f"pred_{method}_ridge", f"pred_{method}_smooth_ridge",
+                f"ridge_{method}", method]
+    for key in keys:
         if key in preds.files:
             arr = np.asarray(preds[key], dtype=float)
             if arr.ndim == 2 and arr.shape[1] >= 2 and len(arr) == n_eval:
@@ -78,12 +87,78 @@ def _load_pred_xy(contract: Path, method: str, n_eval: int) -> np.ndarray | None
     return None
 
 
+def _position_tau_s(contract: Path, method: str, default: float = 0.25) -> float:
+    """EMA τ used for Phase A position raw_smooth / method_smooth if recorded."""
+    # prefer provenance / results beside contract
+    for name in ("results.json", "source_summary.json"):
+        p = contract.parent / name
+        if not p.is_file():
+            continue
+        try:
+            obj = json.loads(p.read_text())
+        except Exception:
+            continue
+        # common shapes
+        for path in (
+            ["by_method", method, "ridge_ema", "tau_s"],
+            ["methods", method, "ema_tau_s"],
+        ):
+            cur = obj
+            ok = True
+            for k in path:
+                if not isinstance(cur, dict) or k not in cur:
+                    ok = False
+                    break
+                cur = cur[k]
+            if ok and cur is not None:
+                return float(cur)
+    return float(default)
+
+
+def _oof_xy_ema(
+    Z: np.ndarray,
+    y_xy: np.ndarray,
+    train_ok: np.ndarray,
+    times: np.ndarray,
+    *,
+    alpha: float,
+    tau_s: float,
+) -> np.ndarray:
+    """OOF Ridge position on train blocks, then causal EMA (full-length)."""
+    from analysis.real_quadrant.posthoc_smooth import causal_ema
+
+    xy_oof = oof_ridge_predict(Z, y_xy, train_ok, times, alpha=alpha)
+    # fill any train gaps left by incomplete folds with NaN-safe hold
+    out = np.asarray(xy_oof, dtype=float).copy()
+    if out.ndim == 1:
+        out = out.reshape(-1, 1)
+    # causal EMA ignores NaN poorly — interpolate train OOF along time lightly
+    for d in range(out.shape[1]):
+        col = out[:, d]
+        ok = np.isfinite(col)
+        if ok.sum() < 10:
+            continue
+        # linear fill only within train_ok span for EMA continuity
+        idx = np.arange(len(col))
+        col2 = col.copy()
+        if (~ok).any():
+            col2[~ok] = np.interp(idx[~ok], idx[ok], col[ok])
+        out[:, d] = col2
+    sm = causal_ema(out, times, float(tau_s))
+    # restore NaN outside train (g must not see test)
+    sm = np.asarray(sm, dtype=float)
+    sm[~train_ok] = np.nan
+    return sm
+
+
 def _room_poly_local(session: str, x_g: np.ndarray, y_g: np.ndarray) -> np.ndarray:
     from analysis.real_quadrant.m2_diagnostics import _room_outline_local
     return _room_outline_local(session, "A")
 
 
-def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
+def fixup_session(
+    session: str, *, bridge: bool = False, derived_only: bool = False,
+) -> dict[str, Any]:
     t0 = time.perf_counter()
     phase_a_dir = _phase_a_session_dir(session, bridge=bridge)
     contract = phase_a_dir / "figure_contract"
@@ -176,10 +251,12 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
             seed_alpha = 1000.0
 
         # --- categorical targets ---
+        if derived_only:
+            pass  # leave existing categorical / speed_1s rows untouched
         for tname, y_t, meta_c in (
             ("wall_distance_bin", wall_bin, wall_meta),
             ("movement_state", move_st, move_meta),
-        ):
+        ) if not derived_only else ():
             if not meta_c.get("evaluable", True):
                 method_out[tname] = {"skipped": True, "reason": meta_c}
                 continue
@@ -226,72 +303,79 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
                 method_out[tname] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
         # --- speed_1s exploratory (reuse speed d/alpha/k; retune EMA τ only) ---
-        try:
-            y_s1 = targets["speed_1s"]
-            hp_speed = dict((method_out.get("speed") or {}).get("hparams") or {})
-            if not hp_speed:
-                hp_speed = select_hparams_from_fold_cache(
-                    cache_dir, method, y_s1, train_ok,
-                    latent_dims=[int(d) for d in latent_dims if int(d) <= 40][:5] or [5, 10, 20],
-                    nested_fit_d=(None if method in ("raw", "raw_lag") else nested_fit_d),
-                    alphas=alphas[::3] or [1.0, 100.0, 1000.0], ks=ks, kind="continuous",
+        if not derived_only:
+            try:
+                y_s1 = targets["speed_1s"]
+                hp_speed = dict((method_out.get("speed") or {}).get("hparams") or {})
+                if not hp_speed:
+                    hp_speed = select_hparams_from_fold_cache(
+                        cache_dir, method, y_s1, train_ok,
+                        latent_dims=[int(d) for d in latent_dims if int(d) <= 40][:5] or [5, 10, 20],
+                        nested_fit_d=(None if method in ("raw", "raw_lag") else nested_fit_d),
+                        alphas=alphas[::3] or [1.0, 100.0, 1000.0], ks=ks, kind="continuous",
+                    )
+                dec = decode_target_from_cache(
+                    cache_dir, method, y_s1, train_ok, eval_mask,
+                    kind="continuous", hparams=hp_speed, times=decode_times,
+                    shift_fracs=shift_fracs, pass_min=pass_min,
+                    apply_ema=True, ema_taus_s=EMA_TAUS_S,
                 )
-            dec = decode_target_from_cache(
-                cache_dir, method, y_s1, train_ok, eval_mask,
-                kind="continuous", hparams=hp_speed, times=decode_times,
-                shift_fracs=shift_fracs, pass_min=pass_min,
-                apply_ema=True, ema_taus_s=EMA_TAUS_S,
-            )
-            slim = {
-                k: v for k, v in dec.items()
-                if k not in ("pred_ridge", "pred_knn", "eval_index")
-            }
-            for ek in ("ridge_ema", "knn_ema"):
-                if ek in slim:
-                    slim[ek] = _slim_ema(slim[ek])
-            slim["exploratory"] = True
-            slim["note"] = (
-                f"1s position-derived speed (window={SPEED_1S_WINDOW_S}s); "
-                f"primary remains {SPEED_WINDOW_S}s; "
-                f"tracking-noise |speed_250ms-speed_1s| median={noise_med:.3f} cm/s"
-            )
-            method_out["speed_1s"] = slim
-        except Exception as exc:
-            method_out["speed_1s"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                slim = {
+                    k: v for k, v in dec.items()
+                    if k not in ("pred_ridge", "pred_knn", "eval_index")
+                }
+                for ek in ("ridge_ema", "knn_ema"):
+                    if ek in slim:
+                        slim[ek] = _slim_ema(slim[ek])
+                slim["exploratory"] = True
+                slim["note"] = (
+                    f"1s position-derived speed (window={SPEED_1S_WINDOW_S}s); "
+                    f"primary remains {SPEED_WINDOW_S}s; "
+                    f"tracking-noise |speed_250ms-speed_1s| median={noise_med:.3f} cm/s"
+                )
+                method_out["speed_1s"] = slim
+            except Exception as exc:
+                method_out["speed_1s"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-        # --- learned + analytic derived ---
-        # OOF position on train via Ridge on final Z
-        d_sel = None
-        # prefer hparams from distance_to_wall if present
+        # --- learned + analytic derived (same raw+EMA Ridge xy for both) ---
         wall_rec = method_out.get("distance_to_wall") or {}
         hp_wall = (wall_rec.get("hparams") or {})
-        alpha = float(hp_wall.get("ridge_alpha") or 1000.0)
+        alpha = float(hp_wall.get("ridge_alpha") or seed_alpha)
         d_sel = hp_wall.get("primary_d")
         Z = Z_full if d_sel is None else Z_full[:, : int(d_sel)]
+        tau_xy = _position_tau_s(contract, method, default=0.25)
 
-        xy_oof = oof_ridge_predict(
-            Z, y_xy, train_ok, decode_times, alpha=alpha,
+        # (a) OOF Ridge on train blocks → causal EMA; non-train stay NaN
+        xy_oof = _oof_xy_ema(
+            Z, y_xy, train_ok, decode_times, alpha=alpha, tau_s=tau_xy,
         )
-        xy_te = _load_pred_xy(contract, method, n_eval)
+        # (c) test: Phase A pred_*_smooth_ridge (raw+EMA) preferred
+        xy_te = _load_pred_xy(contract, method, n_eval, prefer_smooth=True)
         if xy_te is None:
-            # fall back: fit ridge on all train, predict eval
             mtr = train_ok & np.isfinite(y_xy).all(1)
-            xy_te = fit_predict_ridge_scaled(Z[mtr], y_xy[mtr], Z[eval_mask], alpha)
+            xy_te_raw = fit_predict_ridge_scaled(
+                Z[mtr], y_xy[mtr], Z[eval_mask], alpha,
+            )
+            from analysis.real_quadrant.posthoc_smooth import causal_ema
+            # EMA over eval times only (causal within eval block)
+            xy_te = causal_ema(
+                np.asarray(xy_te_raw, float), decode_times[eval_mask], float(tau_xy),
+            )
 
-        # analytic + learned for wall
         try:
             analytic = beyond_position_control(
                 xy_te, targets["distance_to_wall"], wall_bin, poly, eval_index_full,
             )
-            # normalize analytic MAE
             tr = train_ok & valid & np.isfinite(targets["distance_to_wall"])
-            floor_c = float(np.median(targets["distance_to_wall"][tr]))
-            floor_err = float(np.median(np.abs(targets["distance_to_wall"][tr] - floor_c)))
-            if floor_err > 0 and np.isfinite(analytic.get("derived_distance_mae", np.nan)):
-                analytic["derived_distance_normalized_error"] = (
-                    float(analytic["derived_distance_mae"]) / floor_err
-                )
-            # drop large arrays from JSON
+            d_true_te = targets["distance_to_wall"][eval_index_full]
+            sc_a = normalized_continuous_error(
+                np.asarray(analytic["pred_wall_dist"], float),
+                np.asarray(d_true_te, float),
+                targets["distance_to_wall"][tr],
+                use_median_floor=True,
+            )
+            analytic["derived_distance_mae"] = float(sc_a["median_error"])
+            analytic["derived_distance_normalized_error"] = float(sc_a["normalized_error"])
             analytic_slim = {
                 k: v for k, v in analytic.items()
                 if k not in ("pred_wall_dist", "pred_wall_bin")
@@ -304,15 +388,25 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
                 k: v for k, v in learned.items()
                 if k not in ("pred_wall_dist", "pred_wall_bin")
             }
-            # attach to distance_to_wall and wall_distance_bin records
+            learned_attach = {
+                "label": learned_slim.get("label"),
+                "g_distance": learned_slim.get("g_distance"),
+                "knn_k_distance": learned_slim.get("knn_k_distance"),
+                "derived_distance_mae": learned_slim.get("derived_distance_mae"),
+                "derived_distance_normalized_error": learned_slim.get(
+                    "derived_distance_normalized_error"
+                ),
+                "oof_note": learned_slim.get("oof_note"),
+                "xy_source": {
+                    "train": "OOF Ridge on train-block latents + causal EMA",
+                    "test": "pred_*_smooth_ridge (raw+EMA) or fallback Ridge+EMA",
+                    "tau_s": tau_xy,
+                    "ridge_alpha": alpha,
+                },
+            }
             if "distance_to_wall" in method_out and isinstance(method_out["distance_to_wall"], dict):
                 method_out["distance_to_wall"]["beyond_position_analytic"] = analytic_slim
-                method_out["distance_to_wall"]["beyond_position_learned"] = {
-                    k: learned_slim[k] for k in (
-                        "label", "knn_k_distance", "derived_distance_mae",
-                        "derived_distance_normalized_error",
-                    ) if k in learned_slim
-                }
+                method_out["distance_to_wall"]["beyond_position_learned"] = learned_attach
             if "wall_distance_bin" in method_out and isinstance(method_out["wall_distance_bin"], dict):
                 method_out["wall_distance_bin"]["beyond_position_analytic"] = {
                     "label": analytic_slim.get("label"),
@@ -320,26 +414,30 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
                 }
                 method_out["wall_distance_bin"]["beyond_position_learned"] = {
                     "label": learned_slim.get("label"),
+                    "g_bin": learned_slim.get("g_bin"),
                     "knn_k_bin": learned_slim.get("knn_k_bin"),
                     "derived_wall_bin": learned_slim.get("derived_wall_bin"),
                 }
         except Exception as exc:
             method_out["_beyond_wall_error"] = f"{type(exc).__name__}: {exc}"
 
-        # movement_state from decoded speed
         try:
-            # OOF speed from latents
-            speed_true = targets["speed"]
-            speed_oof = oof_ridge_predict(
-                Z, speed_true, train_ok, decode_times, alpha=alpha,
+            speed_true = np.asarray(targets["speed"], float)
+            speed_y = speed_true.reshape(-1, 1)
+            speed_oof = _oof_xy_ema(
+                Z, speed_y, train_ok, decode_times, alpha=alpha, tau_s=tau_xy,
             )
-            # test speed: from existing speed decode if present, else ridge on eval
-            speed_rec = method_out.get("speed") or {}
-            # re-predict speed on eval from final Z
+            if np.asarray(speed_oof).ndim == 2:
+                speed_oof = np.asarray(speed_oof)[:, 0]
             mtr = train_ok & np.isfinite(speed_true)
-            speed_te = fit_predict_ridge_scaled(
+            speed_te_raw = fit_predict_ridge_scaled(
                 Z[mtr], speed_true[mtr], Z[eval_mask], alpha,
             )
+            from analysis.real_quadrant.posthoc_smooth import causal_ema
+            speed_te = causal_ema(
+                np.asarray(speed_te_raw, float).reshape(-1, 1),
+                decode_times[eval_mask], float(tau_xy),
+            )[:, 0]
             analytic_m = beyond_speed_control(speed_te, move_st, eval_index_full)
             analytic_m_slim = {
                 k: v for k, v in analytic_m.items() if k != "pred_movement_state"
@@ -386,9 +484,10 @@ def fixup_session(session: str, *, bridge: bool = False) -> dict[str, Any]:
 def _job(sel: dict[str, Any]) -> dict[str, Any]:
     session = sel["session"]
     bridge = bool(sel.get("bridge", False))
-    print(f"FIXUP start {session} bridge={bridge}", flush=True)
+    derived_only = bool(sel.get("derived_only", False))
+    print(f"FIXUP start {session} bridge={bridge} derived_only={derived_only}", flush=True)
     try:
-        rec = fixup_session(session, bridge=bridge)
+        rec = fixup_session(session, bridge=bridge, derived_only=derived_only)
         print(
             f"PROGRESS fixup session={session} ok=True wall_s={rec['wall_s']:.1f} "
             f"noise={rec['noise_med']:.3f}",
@@ -409,6 +508,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bridge", action="store_true")
     ap.add_argument("--max-workers", type=int, default=4)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument(
+        "--derived-only", action="store_true",
+        help="Recompute learned/analytic derived baselines only (skip cat/speed_1s)",
+    )
     args = ap.parse_args(argv)
 
     print(f"sklearn.__version__={sklearn.__version__}", flush=True)
@@ -424,8 +527,14 @@ def main(argv: list[str] | None = None) -> int:
         ]
     elif args.smoke:
         selected = selected[:1]
+    for s in selected:
+        s["derived_only"] = bool(args.derived_only)
 
-    print(f"COHORT n={len(selected)} workers={args.max_workers}", flush=True)
+    print(
+        f"COHORT n={len(selected)} workers={args.max_workers} "
+        f"derived_only={args.derived_only}",
+        flush=True,
+    )
     t0 = time.perf_counter()
     results = []
     workers = max(1, int(args.max_workers))

@@ -333,6 +333,65 @@ def assert_path_inside_polygon(
     return stats
 
 
+def spike_frame_indices(
+    st: np.ndarray,
+    t_frames: np.ndarray,
+    *,
+    keep: np.ndarray | None = None,
+) -> np.ndarray:
+    """Frame index for each spike on a contiguous parent timeline.
+
+    Frame ``i`` owns ``[t[i], t[i+1])``; the last frame owns
+    ``[t[-1], t[-1] + dt)`` with ``dt = median(diff(t))``.
+    Spikes whose assigned frame has ``keep[i] == False`` are dropped
+    (train split, speed filter, gaps, etc.).
+
+    ``t_frames`` must be the contiguous parent sampling times — not a
+    pre-subsetted arm — so excluded frames exist in the timeline. Using
+    ``searchsorted`` on a subsetted timeline would assign excluded-frame
+    spikes to the last kept frame (Report 4a bug).
+    """
+    st = np.asarray(st, float)
+    t_frames = np.asarray(t_frames, float)
+    n = len(t_frames)
+    if st.size == 0 or n == 0:
+        return np.zeros(0, dtype=int)
+    if keep is not None:
+        keep = np.asarray(keep, bool)
+        if keep.shape != (n,):
+            raise ValueError(f"keep shape {keep.shape} != ({n},)")
+    dt = float(np.median(np.diff(t_frames))) if n > 1 else 0.05
+    dt = max(dt, 1e-9)
+    t_end = float(t_frames[-1]) + dt
+    st = st[(st >= float(t_frames[0])) & (st < t_end)]
+    if st.size == 0:
+        return np.zeros(0, dtype=int)
+    idx = np.searchsorted(t_frames, st, side="right") - 1
+    idx = np.clip(idx, 0, n - 1)
+    next_t = np.empty(n, float)
+    next_t[:-1] = t_frames[1:]
+    next_t[-1] = t_end
+    in_interval = (st >= t_frames[idx]) & (st < next_t[idx])
+    if keep is not None:
+        in_interval = in_interval & keep[idx]
+    return idx[in_interval].astype(int)
+
+
+def spike_positions(
+    st: np.ndarray,
+    t_frames: np.ndarray,
+    p_frames: np.ndarray,
+    *,
+    keep: np.ndarray | None = None,
+) -> np.ndarray:
+    """Position of every spike on kept frames (multiple spikes/frame counted)."""
+    p_frames = np.asarray(p_frames, float)
+    idx = spike_frame_indices(st, t_frames, keep=keep)
+    if idx.size == 0:
+        return np.zeros((0, 2), float)
+    return p_frames[idx]
+
+
 def split_half_rate_map_stability(
     X: np.ndarray,
     y: np.ndarray,
@@ -344,8 +403,10 @@ def split_half_rate_map_stability(
 ) -> dict[str, float | int]:
     """Per-unit Pearson corr of rate maps between first/second half of ``mask``.
 
-    Bins are an ``n_bins``×``n_bins`` grid over the finite extent of ``y[mask]``.
-    A bin contributes only when both halves have ≥ ``min_samples`` visits.
+    Operates on frame-aligned count matrix ``X`` (no spike→subsetted-time
+    assignment). Bins are an ``n_bins``×``n_bins`` grid over the finite extent
+    of ``y[mask]``. A bin contributes only when both halves have ≥
+    ``min_samples`` visits.
     """
     X = np.asarray(X, dtype=float)
     y = np.asarray(y, dtype=float)
