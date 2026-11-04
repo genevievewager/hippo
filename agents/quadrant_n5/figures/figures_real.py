@@ -221,7 +221,7 @@ def _wide_cm(D, dec, reps=REPS_REAL):
 
 
 # Methods with a saved latent-d sweep (kNN-best d is defined only for these).
-KNN_BEST_METHODS = ("pca", "dm", "lds", "isomap", "gpfa")
+KNN_BEST_METHODS = ("pca", "dm", "lds", "isomap", "isomap_lds", "gpfa")
 
 
 def _knn_best_wide(D, reps=REPS_REAL, value="norm"):
@@ -1168,74 +1168,33 @@ def fig5(D, out, **kw):
     Xr, Xk = _wide(D, "ridge"), _wide(D, "knn")
     fig = plt.figure(figsize=(W_FULL, 76 * MM))
 
-    # a -- cost of causality
+    # a -- A9 latency (p50–p99 per step); Iso+LDS added 2026-11-04
     ax = fig.add_axes([0.07, 0.20, 0.27, 0.64])
-    head_fig(fig, 0.0, 0.92, "a", "Cost of causality: LDS / GPFA-c vs offline GPFA")
-    Xkb = _knn_best_wide(D, value="norm" if norm else "cm")
-    layouts = {"Ridge": ("gpfa", "gpfa_causal", "lds"), "kNN": ("gpfa", "lds")}
-    xoff = {"Ridge": 0.0, "kNN": 3.6}
-    xt_pos, xt_lab = [], []
-    allv = []
-    knn_lds_pos = None
-    for dec, X in (("Ridge", Xr), ("kNN", Xk)):
-        seq = [r for r in layouts[dec] if X[r].notna().any()]
-        pos = {r: xoff[dec] + 0.9 * i for i, r in enumerate(seq)}
-        for s in X.index:
-            pts = [(pos[r], X.loc[s, r]) for r in seq if np.isfinite(X.loc[s, r])]
-            if len(pts) > 1:
-                ax.plot(*zip(*pts), color="#d3d1cb", lw=0.6, zorder=1)
-        for r in seq:
-            v = X[r].dropna().values
-            allv.extend(v.tolist())
-            ax.scatter(np.full(len(v), pos[r]), v, s=9, marker=MRK[r],
-                       facecolor=_mfc(r) if r != "gpfa_causal" else COL[r],
-                       edgecolor=EDGE[r], lw=0.55, zorder=3)
-            ax.plot([pos[r] - 0.25, pos[r] + 0.25], [v.mean()] * 2, color=EDGE[r], lw=1.5, zorder=4)
-            xt_pos.append(pos[r]); xt_lab.append(SHORT[r])
-        if dec == "kNN" and "lds" in pos:
-            knn_lds_pos = pos["lds"]
-            # open diamonds: LDS kNN at kNN-best d (descriptive, chosen on test)
-            if "lds" in Xkb.columns and Xkb["lds"].notna().any():
-                vkb = Xkb["lds"].dropna().values
-                allv.extend(vkb.tolist())
-                ax.scatter(np.full(len(vkb), pos["lds"]), vkb, s=12, marker="D",
-                           facecolor="white", edgecolor=EDGE["lds"], lw=0.7, zorder=5)
-                ax.plot([pos["lds"] - 0.3, pos["lds"] + 0.3], [vkb.mean()] * 2,
-                        color=EDGE["lds"], lw=1.0, ls=(0, (2, 1.5)), zorder=5)
-        if "lds" in seq and "gpfa" in seq:
-            dv = (X["lds"] - X["gpfa"]).dropna().values
-            tag = "Ridge" if dec == "Ridge" else "kNN @ Ridge-sel d"
-            ax.text(np.mean([pos[r] for r in seq]), 1.0,
-                    f"LDS - GPFA-off ({tag})\n{dv.mean():+.3f}  ({int((dv > 0).sum())}/{len(dv)} higher)",
-                    transform=ax.get_xaxis_transform(), ha="center", va="bottom",
-                    fontsize=5.0, color=INK2, linespacing=1.15)
-        ax.text(np.mean(list(pos.values())), 0.015, dec, transform=ax.get_xaxis_transform(), ha="center",
-                fontsize=6, color=INK2, fontweight="bold",
-                bbox=dict(fc="white", ec="none", alpha=0.85, pad=0.5))
-    ax.set_xticks(xt_pos, xt_lab, rotation=35, ha="right", rotation_mode="anchor", fontsize=6)
-    ax.set_xlim(-0.6, 5.5)
-    ax.set_ylabel(_ylab(D))
-    if norm:
-        ax.axhline(1.0, color=MUTED, lw=0.6, ls=(0, (3, 2)))
-    top = max(allv + [1.0 if norm else 0]) * 1.12
-    ax.set_ylim(max(min(allv) - 0.1, 0), top)
-    note_bits = []
-    if not Xk["gpfa_causal"].notna().any():
-        note_bits.append("GPFA-c: Ridge only (no kNN run)")
-    if knn_lds_pos is not None:
-        note_bits.append("open diamond = LDS kNN-best d (descriptive)")
-    if note_bits:
-        ax.text(5.4, top * 0.93 if not norm else min(0.93, top * 0.93),
-                "; ".join(note_bits), fontsize=4.8, color=MUTED,
-                ha="right", va="center", fontstyle="italic")
-    # clean comparison callout under Ridge group
-    dv_r = (Xr["lds"] - Xr["gpfa"]).dropna().values
-    if len(dv_r):
-        ax.text(1.0, -0.18,
-                f"Clean comparison: Ridge LDS - GPFA-off = {dv_r.mean():+.3f} "
-                f"({int((dv_r > 0).sum())}/{len(dv_r)}); kNN gap mixes d choice",
-                transform=ax.get_xaxis_transform(), ha="center", va="top",
-                fontsize=4.8, color=INK2)
+    head_fig(fig, 0.0, 0.92, "a", "Per-step latency (p50–p99)")
+    R = D.get("R")
+    lat_reps = [r for r in ("raw", "pca", "dm", "lds", "isomap", "isomap_lds", "gpfa", "gpfa_causal")
+                if R is not None and len(R) and (R.rep == r).any() and R[R.rep == r].p50_ms.notna().any()]
+    if lat_reps:
+        budget = float(meta.get("latency_budget_ms") or 50.0)
+        for j, rep in enumerate(lat_reps):
+            d = R[R.rep == rep]
+            y = len(lat_reps) - 1 - j
+            for _, row in d.iterrows():
+                p50, p99 = float(row.p50_ms), float(row.p99_ms)
+                ax.plot([p50, p99], [y, y], color=EDGE[rep], lw=0.7)
+                ax.scatter([p50], [y], s=7, marker=MRK[rep], facecolor=_mfc(rep),
+                           edgecolor=EDGE[rep], lw=0.5, zorder=3)
+                ax.plot([p99], [y], marker="|", color=EDGE[rep], ms=3.5, mew=0.8)
+        ax.axvline(budget, color=FAILC, lw=0.8)
+        ax.text(budget * 0.92, len(lat_reps) - 0.35, f"{budget:.0f} ms", color=FAILC,
+                fontsize=5.6, ha="right", va="bottom")
+        ax.set_xscale("log"); ax.minorticks_off()
+        ax.set_yticks(range(len(lat_reps)), [SHORT[r] for r in lat_reps][::-1])
+        ax.tick_params(axis="y", length=0)
+        ax.set_ylim(-0.6, len(lat_reps) - 0.1)
+        ax.set_xlabel("Transform time (ms; dot = p50, tick = p99)")
+    else:
+        _empty_panel(ax, "latency (A9) pending\nIso+LDS cohort run")
 
     # b -- selected d (session level)
     ax = fig.add_axes([0.46, 0.20, 0.24, 0.64])
@@ -1329,9 +1288,22 @@ def fig6(D, out, **kw):
     cell(X0, Y0 + 38, "pca", "PCA", "pca", "pca_smooth")
     cell(X0 + 54, Y0 + 38, "lds", "LDS", "lds", "lds_smooth")
     cell(X0, Y0, "dm", "Diffusion map (d <= 20)", "dm", "dm_smooth", vs_raw_ema=False)
-    ax.add_patch(FancyBboxPatch((X0 + 54, Y0), cw, chh, boxstyle="round,pad=0,rounding_size=2", fc="white", ec=MUTED, lw=0.9, ls=(0, (3, 2))))
-    ax.text(X0 + 54 + cw / 2, Y0 + 23, "Nonlinear dynamic", ha="center", fontsize=8.5, fontweight="bold", color=INK2)
-    ax.text(X0 + 54 + cw / 2, Y0 + 12, "not tested", ha="center", fontsize=7, color=INK2, fontstyle="italic")
+    have_ild = "isomap_lds" in Xr.columns and Xr["isomap_lds"].notna().any()
+    if have_ild:
+        cell(X0 + 54, Y0, "isomap_lds", "Iso+LDS (d <= 20)", "isomap_lds", "isomap_lds_smooth",
+             vs_raw_ema=False)
+        v_iso = _contrast(D, "isomap_lds", "isomap", "ridge").values
+        if len(v_iso):
+            ax.text(X0 + 54 + 3, Y0 + 2.6,
+                    f"Iso+LDS - Isomap {_sgn(v_iso.mean())}  ({neg(v_iso)}/{len(v_iso)} lower)",
+                    fontsize=5.5, color=INK2)
+    else:
+        ax.add_patch(FancyBboxPatch((X0 + 54, Y0), cw, chh, boxstyle="round,pad=0,rounding_size=2",
+                                    fc=TINT["isomap_lds"], ec=EDGE["isomap_lds"], lw=0.9, ls=(0, (3, 2))))
+        ax.text(X0 + 54 + cw / 2, Y0 + 23, "Iso+LDS", ha="center", fontsize=8.5, fontweight="bold",
+                color=EDGE["isomap_lds"])
+        ax.text(X0 + 54 + cw / 2, Y0 + 12, "cohort run pending", ha="center", fontsize=6.5, color=INK2,
+                fontstyle="italic")
     ax.text(X0 + 20, 92.5, "STATIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
     ax.text(X0 + 54 + 23, 92.5, "DYNAMIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
     ax.text(X0 - 5, Y0 + 54, "LINEAR", rotation=90, va="center", ha="center", fontsize=7, color=INK2, fontweight="bold")
@@ -1339,8 +1311,9 @@ def fig6(D, out, **kw):
     dv = _contrast(D, "dm_smooth", "pca_smooth", "ridge").values
     ax.annotate("", (X0 + 20, Y0 + chh + 0.5), (X0 + 20, Y0 + chh + 4.2),
                 arrowprops=dict(arrowstyle="-|>", lw=1.0, color=MUTED, mutation_scale=8))
-    ax.text(X0 + 23, Y0 + chh + 2.4, f"DM+EMA - PCA+EMA {_sgn(dv.mean())}, {neg(dv)}/{len(dv)} lower",
-            fontsize=5.8, va="center", color=INK2)
+    if len(dv):
+        ax.text(X0 + 23, Y0 + chh + 2.4, f"DM+EMA - PCA+EMA {_sgn(dv.mean())}, {neg(dv)}/{len(dv)} lower",
+                fontsize=5.8, va="center", color=INK2)
     # controls strip
     ax.text(X0, 11.0, "Controls (Ridge)", fontsize=6.3, fontweight="bold", color=INK2)
     ax.text(X0, 6.8, f"Raw {ms(Xr, 'raw')}    Raw+hist {ms(Xr, 'raw_lag')}    Raw+EMA {ms(Xr, 'raw_smooth')}    "
@@ -1353,6 +1326,8 @@ def fig6(D, out, **kw):
     c4 = _contrast(D, "lds_smooth", "raw_smooth", "ridge").values
     c5 = _contrast(D, "gpfa_causal", "raw_smooth", "ridge").values
     c6 = _contrast(D, "lds", "raw_smooth", "ridge").values
+    c7 = _contrast(D, "isomap_lds", "isomap", "ridge").values
+    c8 = _contrast(D, "isomap_lds", "lds", "ridge").values
     n1 = len(c1)
     heads = [
         ("1  Temporal integration helps." if c1.mean() < 0 else "1  Temporal integration does not help.",
@@ -1367,6 +1342,22 @@ def fig6(D, out, **kw):
          f"LDS+EMA - Raw+EMA {_sgn(c4.mean())} ({neg(c4)}/{len(c4)} lower); GPFA-c - Raw+EMA {_sgn(c5.mean())} "
          f"({neg(c5)}/{len(c5)} lower); LDS (no EMA) - Raw+EMA {_sgn(c6.mean())} ({neg(c6)}/{len(c6)} lower)."),
     ]
+    if len(c7) and len(c8):
+        heads.append((
+            "5  Manifold+Kalman (Iso+LDS) "
+            + ("beats" if c7.mean() < 0 else ("ties" if abs(c7.mean()) <= 0.03 else "does not beat"))
+            + " static Isomap; vs LDS "
+            + ("lower" if c8.mean() < 0 else ("tied" if abs(c8.mean()) <= 0.03 else "higher"))
+            + " error. Nonlinear dynamics proper: not tested.",
+            f"Iso+LDS - Isomap {_sgn(c7.mean())} ({neg(c7)}/{len(c7)} lower); "
+            f"Iso+LDS - LDS {_sgn(c8.mean())} ({neg(c8)}/{len(c8)} lower).",
+        ))
+    else:
+        heads.append((
+            "5  Manifold+Kalman (Iso+LDS) cell filled; cohort numbers pending. "
+            "Nonlinear dynamics proper: not tested.",
+            "Contrasts Iso+LDS − Isomap and Iso+LDS − LDS after the Phase A run.",
+        ))
     import textwrap
     tx, y = 117, 91
     ax.text(tx, y, "What does decoding need?", fontsize=9, fontweight="bold", va="top"); y -= 8

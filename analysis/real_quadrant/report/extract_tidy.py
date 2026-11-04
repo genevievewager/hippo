@@ -818,10 +818,56 @@ def write_all(out_dir: Path, *, anon: bool = False) -> dict[str, Any]:
 
     pd.DataFrame(columns=["seed", "rep", "frac", "n_train", "ridge"]).to_csv(
         out_dir / "data_learning_curves.csv", index=False)
-    pd.DataFrame(columns=[
-        "seed", "rep", "a9", "z_inf", "p50_ms", "p99_ms", "max_ms",
-        "frac_over_budget", "a11_yhat_inf_cm", "phase3_vs_replay",
-    ]).to_csv(out_dir / "data_replay.csv", index=False)
+    # A9 latency from method JSONs when present (isomap_lds V2_PLAN §12).
+    replay_rows = []
+    budget = 50.0
+    try:
+        cfg_p = REPO / "configs" / "quadrant_n5.yaml"
+        if cfg_p.is_file():
+            import yaml
+            budget = float(yaml.safe_load(cfg_p.read_text()).get("latency_budget_ms", 50))
+    except Exception:
+        pass
+    for sel in cohort["selected_sessions"]:
+        sess = sel["session"]
+        animal = sel["animal"]
+        seed = int(animal_ix[animal])
+        for rep in REPS_REAL:
+            jp = ROOM / sess / f"{rep}.json"
+            if not jp.is_file():
+                continue
+            try:
+                payload = json.loads(jp.read_text())
+            except Exception:
+                continue
+            p50 = payload.get("step_ms_p50")
+            p99 = payload.get("step_ms_p99")
+            mx = payload.get("step_ms_max")
+            a9 = payload.get("a9_latency") or {}
+            if p50 is None and a9:
+                p50 = a9.get("step_ms_p50")
+                p99 = a9.get("step_ms_p99")
+                mx = a9.get("step_ms_max")
+            if p50 is None:
+                continue
+            over = None
+            if p99 is not None:
+                over = float(p99 > budget)
+            replay_rows.append(dict(
+                seed=seed, session=sess, rep=rep, a9="ok",
+                z_inf=False, p50_ms=float(p50), p99_ms=float(p99) if p99 is not None else float("nan"),
+                max_ms=float(mx) if mx is not None else float("nan"),
+                frac_over_budget=over, a11_yhat_inf_cm=float("nan"),
+                phase3_vs_replay=float("nan"),
+                latency_path=a9.get("latency_path") or payload.get("latency_path"),
+            ))
+    if replay_rows:
+        pd.DataFrame(replay_rows).to_csv(out_dir / "data_replay.csv", index=False)
+    else:
+        pd.DataFrame(columns=[
+            "seed", "rep", "a9", "z_inf", "p50_ms", "p99_ms", "max_ms",
+            "frac_over_budget", "a11_yhat_inf_cm", "phase3_vs_replay",
+        ]).to_csv(out_dir / "data_replay.csv", index=False)
 
     # Polygons keyed by session (never mix path from one session with another
     # session's outline — room-local origins differ). Also keep animal→session
