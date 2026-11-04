@@ -185,11 +185,75 @@ class IsomapLDSEmbedding(BaseEstimator, TransformerMixin):
         assert_readout_latents_are_filtered(self.lds_model_.model_, Z, Z_obs)
         return Z
 
+    def step_obs(self, z_obs: np.ndarray) -> np.ndarray:
+        """Kalman filter one step given Isomap coordinates (cache / OOS path)."""
+        if self.lds_model_ is None:
+            raise RuntimeError("IsomapLDSEmbedding must be fit before step_obs")
+        z = np.asarray(z_obs, dtype=float).ravel()[: int(self.n_components)]
+        return self.lds_model_.step(z)
+
     def step(self, x_t: np.ndarray) -> np.ndarray:
-        if self.lds_model_ is None or self.isomap_model_ is None:
-            raise RuntimeError("step() needs fitted Isomap + LDS (no cache-only)")
+        """Online step: Isomap OOS transform + Kalman filter.
+
+        Requires a fitted Isomap model (non-cache path). For cached Isomap
+        coordinates use :meth:`step_obs` on the precomputed OOS coords.
+        """
+        if self.lds_model_ is None:
+            raise RuntimeError("IsomapLDSEmbedding must be fit before step")
+        if self.isomap_model_ is None:
+            raise RuntimeError(
+                "step() needs fitted Isomap; use step_obs for cache-only coords"
+            )
         x_t = np.asarray(x_t, dtype=float).reshape(1, -1)
         z_obs = np.asarray(self.isomap_model_.transform(x_t), dtype=float)[
             0, : self.n_components
         ]
         return self.lds_model_.step(z_obs)
+
+    def measure_step_latency_ms(
+        self,
+        X: np.ndarray | None = None,
+        *,
+        n_steps: int = 500,
+        warmup: int = 50,
+    ) -> dict[str, float]:
+        """p50 / p99 per-step ms (A9). Prefers full Isomap+Kalman when possible."""
+        import time as _time
+
+        if self.lds_model_ is None:
+            raise RuntimeError("measure_step_latency_ms requires a fitted model")
+        times: list[float] = []
+        if self.isomap_model_ is not None and X is not None:
+            X = np.asarray(X, dtype=float)
+            n = min(len(X), int(warmup) + int(n_steps))
+            if hasattr(self.lds_model_, "reset_state"):
+                self.lds_model_.reset_state()
+            for i in range(n):
+                t0 = _time.perf_counter()
+                self.step(X[i])
+                dt = (_time.perf_counter() - t0) * 1e3
+                if i >= int(warmup):
+                    times.append(dt)
+            path = "isomap_oos+kalman"
+        elif self.Z_iso_full_ is not None:
+            Z = np.asarray(self.Z_iso_full_, dtype=float)
+            n = min(len(Z), int(warmup) + int(n_steps))
+            if hasattr(self.lds_model_, "reset_state"):
+                self.lds_model_.reset_state()
+            for i in range(n):
+                t0 = _time.perf_counter()
+                self.step_obs(Z[i])
+                dt = (_time.perf_counter() - t0) * 1e3
+                if i >= int(warmup):
+                    times.append(dt)
+            path = "kalman_on_oos_isomap"
+        else:
+            raise RuntimeError("no Isomap model or Z_iso_full_ for latency")
+        arr = np.asarray(times, dtype=float)
+        return {
+            "step_ms_p50": float(np.median(arr)) if len(arr) else float("nan"),
+            "step_ms_p99": float(np.quantile(arr, 0.99)) if len(arr) else float("nan"),
+            "step_ms_max": float(np.max(arr)) if len(arr) else float("nan"),
+            "n_steps_timed": int(len(arr)),
+            "latency_path": path,
+        }

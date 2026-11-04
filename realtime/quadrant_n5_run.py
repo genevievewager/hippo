@@ -1343,10 +1343,13 @@ def analyze_source(
         primary_d: int | None,
         alpha: float,
         knn_k: int,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float]:
-        """Return (Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s).
+    ) -> tuple[
+        np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float, dict[str, Any]
+    ]:
+        """Return (Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s, a9_latency).
 
         ``Z_fit`` is the un-sliced nested fit (or same as ``Z_all``).
+        ``a9_latency`` is non-empty for ``isomap_lds`` (V2_PLAN §12 A9).
         """
         reducing = key not in ("raw", "raw_lag")
         d_final = int(primary_d) if reducing else 3
@@ -1367,7 +1370,16 @@ def analyze_source(
                 model.save(model_dir)
             except Exception:
                 pass
-        return Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s
+        a9_latency: dict[str, Any] = {}
+        if key == "isomap_lds" and hasattr(model, "measure_step_latency_ms"):
+            try:
+                # Time the fitted model as-is (nested: d_fit dims; else primary d).
+                a9_latency = dict(model.measure_step_latency_ms(X, n_steps=500))
+                a9_latency["timed_d"] = int(d_fit)
+                a9_latency["primary_d"] = int(primary_d) if primary_d is not None else None
+            except Exception as exc:
+                a9_latency = {"error": f"{type(exc).__name__}: {exc}"}
+        return Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s, a9_latency
 
     for key in keys:
         cached = reusable_result_json(out_dir / f"{key}.json", cfg)
@@ -1385,7 +1397,7 @@ def analyze_source(
             # Refit final latents/preds for the figure contract (no CV).
             if need_contract_arrays or save_latent_cache:
                 reducing = key not in ("raw", "raw_lag")
-                Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s = (
+                Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s, a9_lat = (
                     _final_fit_predict(
                         key,
                         cached.get("primary_d"),
@@ -1399,6 +1411,13 @@ def analyze_source(
                 latents[key] = Z_all
                 row["fit_s"] = fit_s
                 row["transform_s"] = transform_s
+                if a9_lat:
+                    row["a9_latency"] = a9_lat
+                    for k_lat, v_lat in a9_lat.items():
+                        if k_lat.startswith("step_ms") or k_lat in (
+                            "n_steps_timed", "latency_path",
+                        ):
+                            row[k_lat] = v_lat
                 if reducing:
                     computed_reducing.add(key)
                 if save_latent_cache:
@@ -1424,7 +1443,7 @@ def analyze_source(
             list(dec["knn_k"]),
             collect_fold_cache=bool(save_latent_cache),
         )
-        Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s = _final_fit_predict(
+        Z_all, Z_fit, pred_r, pred_k, fit_s, transform_s, a9_lat = _final_fit_predict(
             key, primary_d, float(alpha), int(knn_k),
         )
         Ztr, Zte = Z_all[train_ok], Z_all[eval_mask]
@@ -1507,6 +1526,13 @@ def analyze_source(
             },
             **cv_info,
         }
+        if a9_lat:
+            row["a9_latency"] = a9_lat
+            for k_lat, v_lat in a9_lat.items():
+                if k_lat.startswith("step_ms") or k_lat in (
+                    "n_steps_timed", "latency_path",
+                ):
+                    row[k_lat] = v_lat
         results.append(row)
         print(f"  [{spike_source}] {key} {elapsed:.1f}s  ridge_med={row['ridge']['median']:.3f}", flush=True)
         _write_json(out_dir / f"{key}.json", _result_payload(cfg, {
