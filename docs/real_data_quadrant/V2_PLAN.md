@@ -291,3 +291,97 @@ result.
 `spatial_context` dropped; primary speed = 250 ms backward position-derived).
 Implementation and decode proceed from this document. Matched MANIFEST had no
 gaps in Phase 0.
+
+## 12. Amendment — nonlinear–dynamic cell: `isomap_lds` (2026-11-04)
+
+**Status:** pre-registered **before any result**. Data-free. No numbers,
+session IDs, or outcome claims in this section. Implementation and cohort
+runs follow only after this text is committed.
+
+### 12.1 Decision
+
+Fill the previously empty **nonlinear–dynamic** quadrant cell with:
+
+| Key | Label (figures / prose) |
+| --- | --- |
+| `isomap_lds` | **nonlinear manifold + linear dynamics (Isomap + Kalman)** |
+
+**Not claimed:** nonlinear *dynamics* proper. That cell remains
+**“not tested”** as a scientific claim; only the manifold+linear-dynamics
+composition is tested.
+
+Companion smoothing control (same τ rule as other `*_smooth` arms):
+
+| Key | Role |
+| --- | --- |
+| `isomap_lds_smooth` | Causal EMA on `isomap_lds` Ridge predictions; τ by inner CV |
+
+### 12.2 Algorithm (locked)
+
+1. **Isomap coordinates (cached when present).** Fit Isomap on the **training
+   block** only. Neighbour setting = the existing Isomap baseline
+   (`n_neighbors` as already used for `isomap` — **not retuned**). Latent
+   dimension grid `d ∈ {2, 3, 5, 10, 20}` (session d-cap / extend-d rules
+   unchanged). Every analysis window uses the **out-of-sample** Isomap
+   transform (train in-sample; test and inner-CV folds out-of-sample). Prefer
+   reading cached Isomap coordinates from the Phase A latent cache when they
+   exist; do not refit Isomap for this method unless the cache is missing.
+2. **LDS on Isomap coordinates.** Using the same LDS / EM implementation and
+   EM settings as the existing `lds` method: observations = Isomap
+   coordinates of dimension `d`; latent dimension = `d`; fit on train only.
+3. **Inference.** Kalman **filter** at test (forward only; no RTS smoother on
+   eval) — same causal rule as `lds`.
+4. **Readouts.** Ridge primary; kNN sensitivity (same as other methods).
+5. **`isomap_lds_smooth`.** Causal EMA on Ridge predictions with τ chosen by
+   inner CV (same τ grid / rule as `raw_smooth` / `lds_smooth`).
+6. **Selected `d`.** Inner CV (lowest median Ridge error; ties → smaller `d`),
+   same selection rule as other methods.
+
+### 12.3 Connectivity fallback (Isomap)
+
+If the neighbour graph is disconnected: **double `n_neighbors`**, up to
+**3** times, and **record** the final `n_neighbors` used. If still
+disconnected after three doublings: mark the method **failed** for that
+`(session, d, fold)` (same failure bookkeeping style as other methods).
+
+### 12.4 Pre-registered contrasts (position primary)
+
+All contrasts are paired across sessions/animals with **sign counts** (no
+p-values), same stats convention as v1/v2.
+
+| Contrast | Matched on | Role |
+| --- | --- | --- |
+| `isomap_lds − isomap` | same selected `d` | Dynamics on the manifold vs static Isomap |
+| `isomap_lds − lds` | `grid20` selection | Nonlinear coords + LDS vs linear–dynamic LDS |
+| `isomap_lds_smooth − raw_smooth` | EMA τ by inner CV each | Smoothed manifold+LDS vs smoothed raw |
+| `isomap_lds_smooth − lds_smooth` | `grid20` | Smoothed manifold+LDS vs smoothed LDS |
+| Interaction `(isomap_lds − isomap) − (lds − pca)` | descriptive | Whether manifold dynamics exceed linear dynamics relative to their static baselines |
+
+### 12.5 Audits and deployability
+
+- **A5** (causal / leakage) on `isomap_lds` as for other causal methods.
+- **A13** two lines (null-at-chance integrity; observed below floor), same
+  split reporting as other methods; cells at chance retained in primary.
+- **A9** latency: report **p50 / p99 per step** for the `isomap_lds`
+  transform path (Isomap OOS + Kalman filter step), same budget framing as
+  other methods.
+
+### 12.6 Implementation / run order (post-commit)
+
+1. One new method in the Phase A code path (`isomap_lds` +
+   `isomap_lds_smooth`), reading cached Isomap latents where available.
+2. Synthetic tests (CI): known linear dynamical system on a curved 2-D
+   manifold is recovered better by `isomap_lds` than by `isomap` alone;
+   future-shift test unchanged before the shift; latency measured.
+3. Cohort run: **10** primary + **2** bridge sessions in tmux (clean tree;
+   git sha recorded); then Phase B readouts for this method on cached state;
+   aggregate into existing tidy tables (three forms).
+4. Figures: **no new pages.** Fill Fig 1a cell; Fig 3a/b nonlinear–dynamic
+   band + Fig 3c four contrasts; Fig 5a latency / 5b selected `d`; Fig 6 card
+   replaces the dashed empty box (one answer line); Fig 8 column; S1 line;
+   S2 strip. Number audit, anon grep, **page count unchanged**.
+
+### 12.7 Report-back (after run; not part of this commit)
+
+Publish aggregates only: the contrast table (§12.4) and A9 latency
+(p50/p99). Then **STOP**.
