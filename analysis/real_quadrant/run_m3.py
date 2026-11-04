@@ -51,7 +51,9 @@ LOG_DIR = OUT_ROOT / "logs"
 MAX_WORKERS = 6
 BLAS_THREADS = 8
 
-M3_BASE_METHODS = ("raw", "raw_lag", "pca", "dm", "lds", "isomap", "gpfa")
+M3_BASE_METHODS = (
+    "raw", "raw_lag", "pca", "dm", "lds", "isomap", "isomap_lds", "gpfa",
+)
 
 # Primary contrasts (recorded before any M3 results). Lower normalized error = better.
 PRIMARY_CONTRASTS = (
@@ -61,6 +63,11 @@ PRIMARY_CONTRASTS = (
     ("pca_smooth", "raw_smooth"),
     ("dm_smooth", "pca_smooth"),
     ("raw_smooth", "raw"),
+    # V2_PLAN §12 isomap_lds (pre-registered 2026-11-04)
+    ("isomap_lds", "isomap"),
+    ("isomap_lds", "lds"),
+    ("isomap_lds_smooth", "raw_smooth"),
+    ("isomap_lds_smooth", "lds_smooth"),
 )
 # Secondary: original unsmoothed sim-report contrasts.
 SECONDARY_CONTRASTS = (
@@ -72,6 +79,7 @@ SECONDARY_CONTRASTS = (
     ("dm", "raw"),
     ("lds", "raw"),
     ("isomap", "raw"),
+    ("isomap_lds", "raw"),
     ("gpfa_causal", "raw"),
 )
 
@@ -518,7 +526,8 @@ def _apply_session_posthoc(
     ordered = []
     for key in (
         "raw", "raw_smooth", "raw_lag", "pca", "pca_smooth", "dm", "dm_smooth",
-        "lds", "lds_smooth", "isomap", "gpfa_causal", "gpfa",
+        "lds", "lds_smooth", "isomap", "isomap_lds", "isomap_lds_smooth",
+        "gpfa_causal", "gpfa",
     ):
         if key in method_rows:
             ordered.append(method_rows[key])

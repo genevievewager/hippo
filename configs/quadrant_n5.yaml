@@ -148,6 +148,18 @@ representations:
     path_method: auto
     eigen_solver: auto
     nested: true
+  isomap_lds:
+    method: isomap_lds
+    role: quadrant
+    quadrant: nonlinear_dynamic
+    label: "nonlinear manifold + linear dynamics (Isomap + Kalman)"
+    # Neighbours = reps.isomap.n_neighbors (not retuned). EM = reps.lds.
+    max_neighbor_doublings: 3
+    inference: kalman_filter
+    filter_from: session_start
+    smoother_forbidden_on_eval: true
+    nested: false
+    refit_per_d: true
   gpfa:
     method: gpfa
     role: baseline
@@ -160,13 +172,14 @@ representations:
     nested: false
     refit_per_d: true
   nonlinear_dynamic:
-    method: null
-    role: empty_cell
+    method: isomap_lds
+    role: quadrant
     quadrant: nonlinear_dynamic
+    note: "Filled 2026-11-04 (V2_PLAN §12). Nonlinear dynamics proper stays not tested."
 
 latent_dims: [2, 3, 5, 10, 20]
 nested_fit_d: 20
-refit_per_d: [lds, gpfa]
+refit_per_d: [lds, gpfa, isomap_lds]
 primary_d_rule: lowest_inner_cv_median_error_ridge
 primary_d_tie: smaller_d
 

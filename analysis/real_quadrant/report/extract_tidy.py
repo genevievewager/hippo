@@ -38,9 +38,12 @@ def configure_m3_root(m3_root: Path | str | None = None) -> None:
 REPS_REAL = [
     "raw", "raw_smooth", "raw_lag",
     "pca", "pca_smooth", "dm", "dm_smooth",
-    "lds", "lds_smooth", "isomap", "gpfa_causal", "gpfa",
+    "lds", "lds_smooth", "isomap", "isomap_lds", "isomap_lds_smooth",
+    "gpfa_causal", "gpfa",
 ]
-GRID20_FORCE = {"dm", "dm_smooth", "isomap", "gpfa"}
+GRID20_FORCE = {
+    "dm", "dm_smooth", "isomap", "isomap_lds", "isomap_lds_smooth", "gpfa",
+}
 MIN_OCC_S = 0.5
 RATE_SMOOTH_SIGMA = 1.0
 SPAT_INFO_BINS = 20
@@ -319,7 +322,8 @@ def build_predictions_all(
     rows = []
     methods = [
         "raw", "raw_smooth", "raw_lag", "pca", "pca_smooth", "dm", "dm_smooth",
-        "lds", "lds_smooth", "isomap", "gpfa_causal", "gpfa",
+        "lds", "lds_smooth", "isomap", "isomap_lds", "isomap_lds_smooth",
+    "gpfa_causal", "gpfa",
     ]
     for si, sel in enumerate(cohort["selected_sessions"]):
         session, animal = sel["session"], sel["animal"]

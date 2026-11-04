@@ -35,9 +35,14 @@ from realtime.timing import extract_behavior_times
 from realtime.train_decoder import causal_train_test_split
 
 OUTPUT_ROOT = REPO_ROOT / "outputs" / "quadrant_n5"
-METHOD_KEYS = ("raw", "raw_lag", "pca", "dm", "lds", "isomap", "gpfa")
-REDUCING_SWEEP = ("pca", "dm", "isomap", "lds", "gpfa")
+METHOD_KEYS = (
+    "raw", "raw_lag", "pca", "dm", "lds", "isomap", "isomap_lds", "gpfa",
+)
+REDUCING_SWEEP = ("pca", "dm", "isomap", "isomap_lds", "lds", "gpfa")
 D_SWEEP_SELECTION_RULE = "phase3_per_fold_refit"
+
+# Session latent_cache root for isomap_lds reuse (set in analyze_source).
+_ISOMAP_LDS_CACHE_ROOT: Path | None = None
 
 # Real-data segment edge trims (fit/eval). Warm-up neural history uses segment start.
 SEGMENT_TRIM_START_S = 60.0
@@ -387,6 +392,27 @@ def _make_rep(name: str, d: int, cfg: dict[str, Any], seed: int, n_fit: int):
             isomap_pre_pca_n_components=int(iso["pre_pca_n_components"]),
             isomap_require_connected_graph=bool(iso["require_connected_graph"]),
         )
+    if name == "isomap_lds":
+        # Nonlinear manifold + linear dynamics (V2_PLAN §12). Neighbour
+        # setting matches the isomap baseline (not retuned).
+        iso = reps["isomap"]
+        ld = reps["lds"]
+        ild = reps.get("isomap_lds") or {}
+        from realtime.dynamic_latents.isomap_lds import IsomapLDSEmbedding
+        return IsomapLDSEmbedding(
+            n_components=int(d),
+            update_dt=float(feat["update_dt"]),
+            decode_window=float(feat["window_s"]),
+            random_state=seed,
+            n_neighbors=int(iso["n_neighbors"]),
+            max_neighbor_doublings=int(ild.get("max_neighbor_doublings", 3)),
+            isomap_pre_pca_enabled=bool(iso["pre_pca_enabled"]),
+            isomap_pre_pca_n_components=int(iso["pre_pca_n_components"]),
+            require_connected_graph=bool(iso["require_connected_graph"]),
+            n_em_iters=int(ld["em_iters"]),
+            process_noise_scale=float(ld["process_noise_scale"]),
+            observation_noise_scale=float(ld["observation_noise_scale"]),
+        )
     if name == "gpfa":
         gp = reps["gpfa"]
         from realtime.dynamic_latents.adapters import DynamicLatentEmbedding
@@ -404,14 +430,71 @@ def _make_rep(name: str, d: int, cfg: dict[str, Any], seed: int, n_fit: int):
     raise KeyError(name)
 
 
-def fit_transform_representation(name: str, model, X, fit_mask):
+def _try_load_isomap_coords(
+    fit_mask: np.ndarray,
+    d: int,
+    *,
+    fold_index: int | None = None,
+) -> np.ndarray | None:
+    """Load cached Isomap Z (n, ≥d) when present under the session latent cache."""
+    root = _ISOMAP_LDS_CACHE_ROOT
+    if root is None:
+        return None
+    from analysis.real_quadrant import latent_cache as _lcache
+
+    d = int(d)
+    if fold_index is not None:
+        for d_fit in (20, d, 10, 5, 3, 2):
+            path = (
+                root / "folds" / "isomap"
+                / f"fold_{int(fold_index)}_d{int(d_fit)}.npz"
+            )
+            if not path.is_file():
+                continue
+            blob = _lcache.load_fold_latent(
+                root, "isomap", int(fold_index), int(d_fit),
+            )
+            Z = np.asarray(blob["Z"], dtype=float)
+            if Z.shape[1] < d:
+                continue
+            if not np.array_equal(
+                np.asarray(blob["fit_mask"], dtype=bool),
+                np.asarray(fit_mask, dtype=bool),
+            ):
+                continue
+            return Z
+        return None
+    final = root / "final" / "isomap.npz"
+    if not final.is_file():
+        return None
+    blob = np.load(final)
+    Z = np.asarray(
+        blob["Z_fit"] if "Z_fit" in blob.files else blob["Z"], dtype=float,
+    )
+    return Z if Z.shape[1] >= d else None
+
+
+def fit_transform_representation(
+    name: str, model, X, fit_mask, *, fold_index: int | None = None,
+):
     """Fit on ``fit_mask``; transform the full session (same OOS path as test).
 
-    LDS Kalman-filters continuously from session start (``X[0]``). A14 is
-    checked on that full-session filter, not a train-subset re-filter.
+    LDS / isomap_lds Kalman-filter continuously from session start (``X[0]``).
+    A14 is checked on that full-session filter, not a train-subset re-filter.
+    ``isomap_lds`` reuses cached Isomap coordinates when available.
     """
     X = np.asarray(X, dtype=float)
-    model.fit(X[np.asarray(fit_mask, dtype=bool)])
+    mask = np.asarray(fit_mask, dtype=bool)
+    if name == "isomap_lds":
+        d = int(model.n_components)
+        Z_iso = _try_load_isomap_coords(mask, d, fold_index=fold_index)
+        if Z_iso is not None:
+            model.fit_from_isomap_coords(Z_iso, mask)
+        else:
+            model.fit(X[mask])
+            model.bind_full_session(X)
+        return model.transform(X, causal=True, reset=True)
+    model.fit(X[mask])
     if name == "lds":
         Z = model.transform(X, causal=True, reset=True)
         assert_readout_latents_are_filtered(model.model_, Z, X)
@@ -421,11 +504,26 @@ def fit_transform_representation(name: str, model, X, fit_mask):
     return model.transform(X)
 
 
-def fit_transform_representation_timed(name: str, model, X, fit_mask):
+def fit_transform_representation_timed(
+    name: str, model, X, fit_mask, *, fold_index: int | None = None,
+):
     """Same as ``fit_transform_representation`` with fit/transform wall times."""
     X = np.asarray(X, dtype=float)
+    mask = np.asarray(fit_mask, dtype=bool)
     t0 = time.perf_counter()
-    model.fit(X[np.asarray(fit_mask, dtype=bool)])
+    if name == "isomap_lds":
+        d = int(model.n_components)
+        Z_iso = _try_load_isomap_coords(mask, d, fold_index=fold_index)
+        if Z_iso is not None:
+            model.fit_from_isomap_coords(Z_iso, mask)
+        else:
+            model.fit(X[mask])
+            model.bind_full_session(X)
+        fit_s = time.perf_counter() - t0
+        t1 = time.perf_counter()
+        Z = model.transform(X, causal=True, reset=True)
+        return Z, float(fit_s), float(time.perf_counter() - t1)
+    model.fit(X[mask])
     fit_s = time.perf_counter() - t0
     t1 = time.perf_counter()
     if name == "lds":
@@ -560,7 +658,9 @@ def _inner_cv_select(
         fit_mask[idx_ok[tr]] = True
         for d_fit in d_fit_grid:
             model = _make_rep(key, int(d_fit), cfg, methods_seed, n_fit=int(fit_mask.sum()))
-            Z = fit_transform_representation(key, model, X, fit_mask)
+            Z = fit_transform_representation(
+                key, model, X, fit_mask, fold_index=int(fold_i),
+            )
             if collect_fold_cache and reducing:
                 # Nested: one Z at nested_fit_d per fold (slice columns for d).
                 # Non-nested: one Z per (fold, d) — each d is a separate fit.
@@ -1119,6 +1219,7 @@ def analyze_source(
     When ``save_latent_cache`` is True, write reusable fold + final latents
     under ``output_dir/latent_cache/`` (see ``analysis.real_quadrant.latent_cache``).
     """
+    global _ISOMAP_LDS_CACHE_ROOT
     if spike_source == "real":
         require_clean_git_for_real_data()
     keys = tuple(method_keys) if method_keys is not None else METHOD_KEYS
@@ -1126,6 +1227,8 @@ def analyze_source(
         out_dir = Path(output_dir)
     else:
         out_dir = OUTPUT_ROOT / f"seed_{seed_index}" / spike_source
+    from analysis.real_quadrant import latent_cache as _lcache
+    _ISOMAP_LDS_CACHE_ROOT = _lcache.cache_root(out_dir)
     # Partial method grids must not be skipped via the full-METHOD_KEYS cache.
     if method_keys is None and bundle is None:
         cached_source = source_summary_reusable(out_dir, cfg)

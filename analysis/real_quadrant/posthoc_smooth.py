@@ -22,12 +22,13 @@ M2_DIR = REPO_ROOT / "outputs" / "real_quadrant" / "m2" / "room_A" / "all_method
 SIM_ROOT = REPO_ROOT / "outputs" / "quadrant_n5"
 
 EMA_TAUS_S = (0.1, 0.25, 0.5, 1.0, 2.0)
-SMOOTH_BASES = ("raw", "pca", "dm", "lds")
-SIM_SMOOTH_BASES = ("raw", "pca", "dm", "lds")
+SMOOTH_BASES = ("raw", "pca", "dm", "lds", "isomap_lds")
+SIM_SMOOTH_BASES = ("raw", "pca", "dm", "lds", "isomap_lds")
 GPFA_LABEL = "offline reference (non-causal smoother)"
 CAUSAL_METHODS = (
-    "raw", "raw_lag", "pca", "dm", "lds", "isomap",
-    "raw_smooth", "pca_smooth", "dm_smooth", "lds_smooth", "gpfa_causal",
+    "raw", "raw_lag", "pca", "dm", "lds", "isomap", "isomap_lds",
+    "raw_smooth", "pca_smooth", "dm_smooth", "lds_smooth", "isomap_lds_smooth",
+    "gpfa_causal",
 )
 OFFLINE_METHODS = ("gpfa",)
 LAG_MAX_S = 3.0

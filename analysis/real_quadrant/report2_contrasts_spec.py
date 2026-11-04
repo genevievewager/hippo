@@ -16,9 +16,19 @@ CONTRASTS_R2 = (
     ("pca_smooth", "raw_smooth", "PCA+EMA vs EMA", "final"),
     ("dm_smooth", "pca_smooth", "DM+EMA vs PCA+EMA", "grid20"),
     ("raw_smooth", "raw", "EMA alone", "either"),
+    # V2_PLAN §12 — nonlinear manifold + linear dynamics
+    ("isomap_lds", "isomap", "Isomap+LDS vs Isomap", "grid20"),
+    ("isomap_lds", "lds", "Isomap+LDS vs LDS", "grid20"),
+    ("isomap_lds_smooth", "raw_smooth", "Isomap+LDS+EMA vs EMA", "grid20"),
+    ("isomap_lds_smooth", "lds_smooth", "Isomap+LDS+EMA vs LDS+EMA", "grid20"),
 )
 
 # Secondary / mechanism (Fig4c)
 CONTRASTS_MECH = (
     ("lds", "raw_lag", "Dynamics beyond history", "final"),
+)
+
+# Descriptive interaction (not a primary contrast arm)
+CONTRASTS_DESCRIPTIVE = (
+    ("isomap_lds_minus_isomap", "lds_minus_pca", "Manifold×dynamics interaction", "grid20"),
 )

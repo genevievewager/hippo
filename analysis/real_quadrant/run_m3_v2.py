@@ -303,6 +303,12 @@ def _run_one_session(job: dict[str, Any]) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--methods",
+        type=str,
+        default=None,
+        help="Comma-separated method keys (default: full M3_BASE_METHODS).",
+    )
     parser.add_argument("--smoke", action="store_true",
                         help="One cohort session, all methods, position only.")
     parser.add_argument("--session", type=str, default=None,
@@ -368,7 +374,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.smoke:
         selected = selected[:1]
 
-    methods = M3_BASE_METHODS
+    if args.methods:
+        methods = tuple(m.strip() for m in args.methods.split(",") if m.strip())
+    else:
+        methods = M3_BASE_METHODS
     jobs = []
     for i, sel in enumerate(selected):
         jobs.append({
@@ -377,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
             "seed_index": i,
             "methods": list(methods),
             "posthoc": True,
-            "include_gpfa_causal": True,
+            "include_gpfa_causal": "gpfa" in methods or "gpfa_causal" in methods,
             "blas_threads": BLAS_THREADS,
             "require_path_containment": bool(args.require_path_containment),
         })

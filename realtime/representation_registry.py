@@ -342,6 +342,20 @@ _IMPLEMENTED: tuple[RepresentationSpec, ...] = (
         description="Linear dynamical system / Kalman latent state (causal filter for realtime).",
     ),
     _spec(
+        "isomap_lds",
+        linearity=LINEARITY_NONLINEAR,
+        temporal_type=TEMPORAL_DYNAMIC,
+        display_name="Isomap + Kalman (nonlinear manifold + linear dynamics)",
+        description=(
+            "Isomap coordinates (train fit, OOS transform) observed by an LDS; "
+            "Kalman filter only at eval. Fills the nonlinear–dynamic quadrant cell."
+        ),
+        notes=(
+            "Pre-registered V2_PLAN §12 (2026-11-04). This is nonlinear manifold + "
+            "linear dynamics — not nonlinear dynamics proper (still 'not tested')."
+        ),
+    ),
+    _spec(
         "gpfa",
         linearity=LINEARITY_LINEAR,
         temporal_type=TEMPORAL_DYNAMIC,
