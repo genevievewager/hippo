@@ -385,3 +385,100 @@ p-values), same stats convention as v1/v2.
 
 Publish aggregates only: the contrast table (§12.4) and A9 latency
 (p50/p99). Then **STOP**.
+
+---
+
+## 13. Amendment — dynamic READOUT on raw counts: `kalman_readout` (2026-11-06)
+
+**Status:** pre-registered **before any result**. Data-free. No numbers,
+session IDs, or outcome claims in this section. Implementation and cohort
+runs follow only after this text is committed.
+
+This is a **readout** amendment, not a new representation / quadrant cell.
+It asks whether temporal integration of the **decoded position** (Kalman
+filter on a kinematic state, driven by neural observations) accounts for
+the dynamics-axis gain already seen with LDS, or whether that gain requires
+a **latent neural state**.
+
+### 13.1 Decision
+
+| Key | Label (figures / prose) | Role |
+| --- | --- | --- |
+| `kalman_raw` | raw + `kalman_readout` | **Primary** row: Kalman readout on the same sqrt/z-scored causal counts used by every method |
+| `kalman_pca` | pca + `kalman_readout` | Companion row: same readout on PCA features at the **Ridge-selected** `d` (no new d search for the Kalman arm) |
+
+`lds_ridge` below means the existing primary LDS arm with Ridge readout
+(unchanged). No smoother on the Kalman path.
+
+### 13.2 Algorithm (locked)
+
+State \(s_t = [x, y, v_x, v_y]^\top\) on the analysis **50 ms** grid.
+
+1. **Transition.** Fit linear transition \(s_{t+1} = A s_t + q_t\) by least
+   squares on **training** positions (and finite-difference velocities on
+   the same 50 ms grid). Process noise \(Q = \mathrm{Cov}(q)\) on train
+   residuals.
+2. **Observation.** \(y_t = H s_t + r_t\) with \(y_t\) the same causal
+   features as every method: spike counts in \([t-250\,\mathrm{ms}, t)\),
+   sqrt-transformed and z-scored (train statistics). Fit \(H\) and
+   \(R = \mathrm{Cov}(r)\) by least squares on **training** \((y_t, s_t)\)
+   only. For `kalman_pca`, \(y_t\) is the PCA score vector at the session’s
+   already-selected Ridge `d` (PCA fit train-only as elsewhere).
+3. **Inference.** Forward **Kalman filter** only (no RTS / smoother) on
+   eval. Reset filter state at **block boundaries** (same contiguous-block
+   / purge convention as other causal methods).
+4. **Decoded position.** Filtered \([x, y]\). No Ridge/kNN on top of the
+   filter for the primary metric; the filter **is** the readout.
+5. **Metric.** Ridge-normalised error convention of Report 2 (median
+   Euclidean / chance floor), so Kalman rows are comparable to Ridge rows
+   in the same tables. Sign counts over animals; no p-values.
+
+### 13.3 Pre-registered contrasts (position primary)
+
+| Contrast | Role |
+| --- | --- |
+| `kalman_raw − raw_smooth` | Kalman readout vs causal EMA on Ridge(raw) |
+| `lds_ridge − kalman_raw` | LDS latent dynamics + Ridge vs Kalman readout on raw |
+| `kalman_raw − raw_lag` | Kalman readout vs history-augmented raw (Ridge) |
+
+**Pre-registered expectation (interpretation only; not a pass/fail gate):**
+
+- If **LDS wins** (`lds_ridge − kalman_raw` negative on animals): the
+  dynamics-axis gain lives in the **latent neural state**.
+- If the two **tie** (mean |Δ| below the usual 0.01 reporting threshold /
+  mixed sign counts): the dynamics axis is explained by **temporal
+  integration** of the readout, not by a richer latent.
+
+`kalman_pca` is reported as a sensitivity row (same contrasts against
+`pca_smooth` / `lds` only if needed for the Fig 3 column); primary claims
+use `kalman_raw`.
+
+### 13.4 Audits and deployability
+
+- **A5** (causal / leakage) on `kalman_raw` / `kalman_pca`.
+- **A9** latency: **p50 / p99 per step** for one Kalman filter update
+  (observation → filtered \([x,y]\)).
+- **A13** two lines (null-at-chance; observed below floor), same split
+  reporting as other methods; cells at chance retained in primary.
+
+### 13.5 Figures / story (no new pages)
+
+- One **readout column** in Fig 3a/b and the Fig 6 answer card.
+- The three contrasts in Fig 3c.
+- One story line stating the §13.3 expectation outcome (LDS vs tie).
+- S-labels only in any published table or figure.
+
+### 13.6 Implementation / run order (post-commit)
+
+1. Implement `kalman_readout` (fit A,Q,H,R; forward filter; block reset).
+2. Synthetic tests (CI): known kinematic state recovered from linear
+   observations; future-shift / A5 unchanged before the shift; A9
+   measurable.
+3. Cohort run in **tmux**, `nice -n 19`, on the frozen v2 HF cohort
+   (primary + bridge as elsewhere); git sha recorded.
+4. Aggregate Ridge-normalised errors; publish the §13.3 contrast table
+   (S-labels only). Then **STOP**.
+
+### 13.7 Report-back (after run; not part of this commit)
+
+Contrast table (§13.3) with animal sign counts + A9 p50/p99. Then **STOP**.
