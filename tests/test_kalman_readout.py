@@ -83,3 +83,30 @@ def test_a9_latency_measurable():
     lat = model.measure_step_latency_ms(Y, n_steps=50)
     assert np.isfinite(lat["p50_ms"]) and np.isfinite(lat["p99_ms"])
     assert lat["n_steps"] == 50
+
+
+def test_kalman_pca_fullrank_matches_raw():
+    """Full-rank PCA of the same features must match kalman_raw to float tol.
+
+    A linear invertible transform of Y is absorbed by C, d, R; filter [x,y]
+    must agree. Uses two synthetic seeds (stand-in for ≥2 sessions).
+    """
+    from sklearn.decomposition import PCA
+
+    for seed in (0, 7):
+        Y, xy, times = _sim_kinematic_obs(n=400, seed=seed, n_obs=16, noise=0.2)
+        train = np.zeros(len(Y), dtype=bool)
+        train[:280] = True
+        m_raw = fit_kalman_readout(Y, xy, times, train, dt=0.05)
+        pred_raw = m_raw.filter_xy(Y, times)
+
+        d = Y.shape[1]
+        pca = PCA(n_components=d, svd_solver="full")
+        pca.fit(Y[train])
+        Z = pca.transform(Y)
+        m_pca = fit_kalman_readout(Z, xy, times, train, dt=0.05)
+        pred_pca = m_pca.filter_xy(Z, times)
+
+        both = np.isfinite(pred_raw).all(1) & np.isfinite(pred_pca).all(1)
+        max_abs = float(np.max(np.abs(pred_raw[both] - pred_pca[both])))
+        assert max_abs < 1e-6, f"seed={seed} max_abs={max_abs:.3e}"

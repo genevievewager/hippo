@@ -311,21 +311,20 @@ def story_v2(n, P):
         BODY,
     ))
     items.append(Paragraph(
-        f"Also: kalman_pca−kalman_raw {P.get('kalman_pca_vs_raw', float('nan')):+.3f} "
-        f"({P.get('kalman_pca_vs_raw_k', '?')}/{P.get('kalman_pca_vs_raw_n', '?')}) — "
-        f"PCA before Kalman does not help. "
         f"Descriptive (not pre-registered): kalman_raw−lds_smooth "
         f"{P.get('kalman_vs_lds_smooth', float('nan')):+.3f} "
-        f"({P.get('kalman_vs_lds_smooth_k', '?')}/{P.get('kalman_vs_lds_smooth_n', '?')}).",
+        f"({P.get('kalman_vs_lds_smooth_k', '?')}/{P.get('kalman_vs_lds_smooth_n', '?')}). "
+        f"PCA+Kalman is provisional and off this page: full-rank PCA "
+        f"(d = n_units) matches kalman_raw to float tolerance on all 12 sessions, "
+        f"so raw+Kalman numbers stand; the prior kalman_pca−kalman_raw ≈ +0.36 "
+        f"was an artifact of Ridge-selected d (e.g. d = 2 on one session), not a "
+        f"broken transform — see kalman_pca_d_sweep.json.",
         BODY,
     ))
     items.append(Paragraph(
         f"A13 kalman_raw: null-at-floor {P.get('kalman_a13_null', '?')}; "
         f"observed-below {P.get('kalman_a13_obs', '?')}; "
         f"session PASS {P.get('kalman_a13_sess', '?')}. "
-        f"A13 kalman_pca: null-at-floor {P.get('kalman_pca_a13_null', '?')}; "
-        f"observed-below {P.get('kalman_pca_a13_obs', '?')}; "
-        f"session PASS {P.get('kalman_pca_a13_sess', '?')}. "
         f"A9 kalman_raw step: median p50 {P.get('kalman_a9_p50', float('nan')):.3f} ms, "
         f"p99 {P.get('kalman_a9_p99', float('nan')):.3f} ms (12 sessions). "
         f"V2_PLAN §13 commit {P.get('kalman_plan_sha', '?')} at "

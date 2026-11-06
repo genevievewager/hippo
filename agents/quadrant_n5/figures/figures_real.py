@@ -152,7 +152,7 @@ KALMAN_CONTRASTS = [
     ("lds", "kalman_raw", "LDS vs Kalman"),
     ("kalman_raw", "raw_lag", "Kalman vs history"),
     ("lds_smooth", "kalman_raw", "LDS+EMA vs Kalman"),
-    ("kalman_raw", "kalman_pca", "Kalman vs Kalman-PCA"),
+    # kalman_pca vs kalman_raw is provisional (Ridge-selected d; see d-sweep)
 ]
 KALMAN_DM_CONTRASTS = [
     ("kalman_dm", "dm", "DM+Kalman vs DM"),
@@ -1442,7 +1442,6 @@ def fig6(D, out, **kw):
     c_kr = _contrast(D, "kalman_raw", "raw_smooth", "ridge").values
     c_lk = _contrast(D, "lds", "kalman_raw", "ridge").values
     c_kh = _contrast(D, "kalman_raw", "raw_lag", "ridge").values
-    c_kp = _contrast(D, "kalman_pca", "kalman_raw", "ridge").values
     c_ks = _contrast(D, "kalman_raw", "lds_smooth", "ridge").values
     n1 = len(c1)
     heads = [
@@ -1481,10 +1480,9 @@ def fig6(D, out, **kw):
             f"unsmoothed LDS−Kalman {_sgn(c_lk.mean())} ({neg(c_lk)}/{len(c_lk)}); "
             f"Kalman−hist {_sgn(c_kh.mean()) if len(c_kh) else 'n/a'} "
             f"({neg(c_kh)}/{len(c_kh) if len(c_kh) else 0}); "
-            f"PCA+Kalman−Kalman {_sgn(c_kp.mean()) if len(c_kp) else 'n/a'} "
-            f"({neg(c_kp)}/{len(c_kp) if len(c_kp) else 0}); "
             f"Kalman−LDS+EMA (descriptive) {_sgn(c_ks.mean()) if len(c_ks) else 'n/a'} "
-            f"({neg(c_ks)}/{len(c_ks) if len(c_ks) else 0}).",
+            f"({neg(c_ks)}/{len(c_ks) if len(c_ks) else 0}). "
+            "PCA+Kalman provisional (off story; Ridge-selected d).",
         ))
     c9 = _contrast(D, "isomap_lds_smooth", "raw_smooth", "ridge").values
     c10 = _contrast(D, "isomap_lds_smooth", "lds_smooth", "ridge").values
