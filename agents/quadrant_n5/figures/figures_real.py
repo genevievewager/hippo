@@ -188,7 +188,8 @@ def load_real(here):
                 D["SH" if k == "a13_shifts" else k] = pd.read_csv(p)
     for key, name in (("ES", "errors_session"), ("FS", "floor_session"), ("contrasts", "contrasts"),
                       ("causal_features", "causal_features"),
-                      ("predictions_all", "predictions_all")):
+                      ("predictions_all", "predictions_all"),
+                      ("R", "replay")):
         p = os.path.join(here, f"data_{name}.csv")
         if os.path.isfile(p) and key not in D:
             D[key] = pd.read_csv(p)
@@ -1269,6 +1270,11 @@ def fig5(D, out, **kw):
     ax = fig.add_axes([0.07, 0.20, 0.27, 0.64])
     head_fig(fig, 0.0, 0.92, "a", "Per-step latency (p50–p99)")
     R = D.get("R")
+    # Cohort filter: primary sessions only when ES is available.
+    if R is not None and len(R) and "ES" in D and "session" in D["ES"].columns:
+        primary = set(D["ES"].session.astype(str).unique())
+        if "session" in R.columns:
+            R = R[R.session.astype(str).isin(primary)]
     lat_reps = [r for r in ("raw", "pca", "dm", "lds", "isomap", "isomap_lds", "gpfa", "gpfa_causal")
                 if R is not None and len(R) and (R.rep == r).any() and R[R.rep == r].p50_ms.notna().any()]
     if lat_reps:
@@ -1298,7 +1304,7 @@ def fig5(D, out, **kw):
                     "Iso+LDS: full path = Isomap OOS (train geodesic + kNN + kernel) + Kalman",
                     transform=ax.transAxes, fontsize=4.8, color=INK2, va="top")
     else:
-        _empty_panel(ax, "latency (A9) pending\nIso+LDS cohort run")
+        _empty_panel(ax, "A9 latency table missing\n(data_replay.csv)")
     # b -- selected d (session level)
     ax = fig.add_axes([0.46, 0.20, 0.24, 0.64])
     head_fig(fig, 0.395, 0.92, "b", "Selected latent d")
@@ -1411,7 +1417,7 @@ def fig6(D, out, **kw):
                                     fc=TINT["isomap_lds"], ec=EDGE["isomap_lds"], lw=0.9, ls=(0, (3, 2))))
         ax.text(X0 + 54 + cw / 2, Y0 + 23, "Iso+LDS", ha="center", fontsize=8.5, fontweight="bold",
                 color=EDGE["isomap_lds"])
-        ax.text(X0 + 54 + cw / 2, Y0 + 12, "cohort run pending", ha="center", fontsize=6.5, color=INK2,
+        ax.text(X0 + 54 + cw / 2, Y0 + 12, "Iso+LDS row absent", ha="center", fontsize=6.5, color=INK2,
                 fontstyle="italic")
     ax.text(X0 + 20, 104.5, "STATIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
     ax.text(X0 + 54 + 23, 104.5, "DYNAMIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
@@ -1504,8 +1510,8 @@ def fig6(D, out, **kw):
         ))
     elif not len(c_lk):
         heads.append((
-            "5  Manifold+Kalman (Iso+LDS) cell filled; cohort numbers pending. "
-            "Nonlinear dynamics proper: not tested.",
+            "5  Manifold+Kalman (Iso+LDS) cell present; see Fig 3 / tidy contrasts "
+            "for animal-level numbers. Nonlinear dynamics proper: not tested.",
             "Contrasts Iso+LDS − Isomap and Iso+LDS − LDS after the Phase A run.",
         ))
     import textwrap

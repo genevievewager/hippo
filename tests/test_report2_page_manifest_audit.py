@@ -98,11 +98,27 @@ def test_cohort_n_disagree_fails(tmp_path: Path):
     pdf = tmp_path / "cohort.pdf"
     c = canvas.Canvas(str(pdf), pagesize=A4)
     c.setFont("Helvetica", 10)
-    c.drawString(72, 720, "Primary cohort of 12 sessions across animals.")
+    c.drawString(72, 720, "Primary cohort of 8 sessions across animals.")
     c.save()
 
     fails = NA.audit_pdf_text(pdf, n_ani=6, n_sess=10)
     assert any("cohort n disagree" in f for f in fails)
+
+
+def test_cohort_swaps_not_flagged(tmp_path: Path):
+    from reportlab.pdfgen import canvas
+    from reportlab.lib.pagesizes import A4
+
+    pdf = tmp_path / "swaps.pdf"
+    c = canvas.Canvas(str(pdf), pagesize=A4)
+    c.setFont("Helvetica", 10)
+    c.drawString(72, 720, "Cohort: M3 median rule on HF counts → two session swaps vs v1.")
+    c.drawString(72, 700, "d unit-limited (0 sessions capped below d=80).")
+    c.drawString(72, 680, "Phase B v2 primary cohort (10 sessions / 6 animals).")
+    c.save()
+
+    fails = NA.audit_pdf_text(pdf, n_ani=6, n_sess=12)
+    assert fails == []
 
 
 def test_clean_pdf_passes_text_audit(tmp_path: Path):

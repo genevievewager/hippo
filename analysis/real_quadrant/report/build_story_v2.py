@@ -294,16 +294,13 @@ def story_v2(n, P):
     cont = P.get("cont") or []
     cont_txt = ", ".join(f"{v:.3f}" for v in cont) if cont else "none"
     items.append(Paragraph(
-        f"<b>(4)</b> Limitations and next: RegionConfidence ignored; containment flags on "
+        f"<b>(4)</b> Limitations: RegionConfidence ignored; containment flags on "
         f"{len(cont)} sessions ({cont_txt}); "
         f"{P.get('n_capped', '?')} sessions d-capped by floor(n_HF/2); "
-        f"two animals contribute one session each; cell-type figure still partial; "
-        f"nonlinear dynamics proper untested. Deployment guard: a Kalman decoder "
-        f"observed through too few dimensions (d = 2 here) diverges beyond the arena "
-        f"(NE 6.2 in one session under Ridge-selected d); the decoder has no boundary — "
-        f"require an observability / minimum-d check and clamp predictions to the arena "
-        f"polygon. Next: Report 1 mirror of the Iso+LDS / Kalman readout result; "
-        f"figure-set polish.",
+        f"two animals contribute one session each; nonlinear dynamics proper untested. "
+        f"Deployment guard: a Kalman decoder observed through too few dimensions "
+        f"(d = 2) diverges beyond the arena (NE 6.2 under Ridge-selected d) — "
+        f"require a minimum-d / observability check and clamp to the arena polygon.",
         BODY,
     ))
 

@@ -98,71 +98,45 @@ def audit_pdf_text(pdf: Path, *, n_ani: int, n_sess: int) -> list[str]:
                 f"banned prose {phrase!r} on page {page_i}"
             )
 
-    # Cohort n agreement: every page that mentions session/animal counts
-    sess_pat = re.compile(
-        r"\b(\d+)\s+sessions?\b|\bN\s*=\s*(\d+)\s+sessions?\b|"
-        r"\bprimary\s+cohort[^.]{0,40}?(\d+)\s+sessions?\b",
-        re.I,
-    )
-    ani_pat = re.compile(
-        r"\b(\d+)\s+animals?\b|\bN\s*=\s*(\d+)\b(?!\s*sessions)",
-        re.I,
-    )
-    expect_sess = int(n_sess) if n_sess else PRIMARY_N_SESSIONS
+    # Cohort n agreement: only explicit cohort-size claims.
+    # Allowed session counts: primary (10) and primary+bridge (12).
     expect_ani = int(n_ani) if n_ani else PRIMARY_N_ANIMALS
+    allowed_sess = {PRIMARY_N_SESSIONS, PRIMARY_N_SESSIONS + 2, int(n_sess)}
+    # Patterns that assert a cohort size (not "2 session swaps", "0 sessions capped").
+    cohort_sess_pat = re.compile(
+        r"(?:"
+        r"\bN\s*=\s*(\d+)\s+sessions?\b|"
+        r"\b(\d+)\s+sessions?\s*/\s*\d+\s+animals?\b|"
+        r"\b\d+\s+animals?\s*/\s*(\d+)\s+sessions?\b|"
+        r"\bprimary\s+cohort[^.\n]{0,60}?\b(\d+)\s+sessions?\b|"
+        r"\bcohort\s+of\s+(\d+)\s+sessions?\b"
+        r")",
+        re.I,
+    )
+    cohort_ani_pat = re.compile(
+        r"(?:"
+        r"\bN\s*=\s*(\d+)\s+animals?\b|"
+        r"\b(\d+)\s+animals?\s*/\s*\d+\s+sessions?\b|"
+        r"\bcohort\s+of\s+(\d+)\s+animals?\b"
+        r")",
+        re.I,
+    )
 
     for i, page in enumerate(pages, start=1):
-        for m in sess_pat.finditer(page):
-            val = next(g for g in m.groups() if g is not None)
-            # Ignore "2 sessions/animal" style local counts
-            ctx = page[max(0, m.start() - 20): m.end() + 20].lower()
-            if "per animal" in ctx or "/animal" in ctx or "sessions/animal" in ctx:
-                continue
-            if "two session swaps" in ctx or "session swaps" in ctx:
-                continue
-            if int(val) not in (expect_sess, expect_ani):
-                # N=6 animals often written as N=6 without "animals"
-                if int(val) == expect_ani and "session" not in m.group(0).lower():
-                    continue
-                if int(val) != expect_sess:
-                    failures.append(
-                        f"cohort n disagree page {i}: saw {m.group(0)!r} "
-                        f"(expected {expect_sess} sessions)"
-                    )
-
-        # Explicit "N = k" when near cohort wording. Prefer the nearest noun
-        # ("animals" vs "sessions") so "N = 6 animals / 10 sessions" is fine.
-        for m in re.finditer(r"\bN\s*=\s*(\d+)\b", page):
-            val = int(m.group(1))
-            after = page[m.end(): m.end() + 40].lower()
-            before = page[max(0, m.start() - 40): m.start()].lower()
-            if re.match(r"\s*animals?\b", after) or "animals" in after[:20]:
-                if val != expect_ani:
-                    failures.append(
-                        f"cohort n disagree page {i}: N={val} animals "
-                        f"(expected {expect_ani})"
-                    )
-                continue
-            if re.match(r"\s*sessions?\b", after) or (
-                "session" in after[:20] and "animal" not in after[:20]
-            ):
-                if val != expect_sess:
-                    failures.append(
-                        f"cohort n disagree page {i}: N={val} sessions "
-                        f"(expected {expect_sess})"
-                    )
-                continue
-            # Bare N= with "session" only in a distant clause — ignore if
-            # animals/sessions slash form is on the same line.
-            line = page[max(0, m.start() - 80): m.end() + 80]
-            if re.search(r"\b\d+\s+animals?\s*/\s*\d+\s+sessions?\b", line, re.I):
-                continue
-            if "session" in (before + after) and "animal" not in (before + after):
-                if val != expect_sess:
-                    failures.append(
-                        f"cohort n disagree page {i}: N={val} sessions "
-                        f"(expected {expect_sess})"
-                    )
+        for m in cohort_sess_pat.finditer(page):
+            val = int(next(g for g in m.groups() if g is not None))
+            if val not in allowed_sess:
+                failures.append(
+                    f"cohort n disagree page {i}: saw {m.group(0)!r} "
+                    f"(allowed sessions {sorted(allowed_sess)})"
+                )
+        for m in cohort_ani_pat.finditer(page):
+            val = int(next(g for g in m.groups() if g is not None))
+            if val != expect_ani:
+                failures.append(
+                    f"cohort n disagree page {i}: saw {m.group(0)!r} "
+                    f"(expected {expect_ani} animals)"
+                )
 
     # Same quantity, two values on two pages
     seen: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
@@ -279,15 +253,18 @@ def audit(data_dir: Path, *, pdf: Path | None = None) -> list[str]:
                     flush=True,
                 )
 
-    # Tidy cohort size must match primary claim
+    # Tidy cohort: animals fixed at 6. Sessions may be 10 (primary) or 12
+    # (primary + 2 bridge); pages must agree with each other via audit_pdf_text.
     if is_v2:
         if int(n["n_ani"]) != PRIMARY_N_ANIMALS:
             failures.append(
                 f"cohort n_animals={n['n_ani']} != primary {PRIMARY_N_ANIMALS}"
             )
-        if int(n["n_sess"]) != PRIMARY_N_SESSIONS:
+        if int(n["n_sess"]) not in (PRIMARY_N_SESSIONS, PRIMARY_N_SESSIONS + 2):
             failures.append(
-                f"cohort n_sessions={n['n_sess']} != primary {PRIMARY_N_SESSIONS}"
+                f"cohort n_sessions={n['n_sess']} not in "
+                f"{{{PRIMARY_N_SESSIONS}, {PRIMARY_N_SESSIONS + 2}}} "
+                "(primary or primary+bridge)"
             )
 
     if pdf is not None:
@@ -321,10 +298,17 @@ if __name__ == "__main__":
     ap.add_argument("--data", type=Path, required=True)
     ap.add_argument("--pdf", type=Path, default=None)
     ap.add_argument("--write-claims", type=Path, default=None)
+    ap.add_argument(
+        "--claims-only",
+        action="store_true",
+        help="Write claims JSON and exit 0 (skip fail-the-build audit).",
+    )
     a = ap.parse_args()
     if a.write_claims:
         write_claims(a.data, a.write_claims)
         print("wrote", a.write_claims)
+    if a.claims_only:
+        raise SystemExit(0)
     fails = audit(a.data, pdf=a.pdf)
     if fails:
         print("NUMBER AUDIT FAILED:", file=sys.stderr)
