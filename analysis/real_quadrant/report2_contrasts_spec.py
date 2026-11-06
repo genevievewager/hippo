@@ -25,6 +25,10 @@ CONTRASTS_R2 = (
     ("kalman_raw", "raw_smooth", "Kalman readout vs EMA", "either"),
     ("lds", "kalman_raw", "LDS Ridge vs Kalman readout", "either"),
     ("kalman_raw", "raw_lag", "Kalman readout vs history", "either"),
+    # PCA+Kalman uses Kalman inner-CV d (not Ridge PCA's primary_d)
+    ("kalman_pca", "kalman_raw", "PCA+Kalman vs Kalman", "either"),
+    # Descriptive (not pre-registered)
+    ("kalman_raw", "lds_smooth", "Kalman vs LDS+EMA (descriptive)", "either"),
 )
 
 # Secondary / mechanism (Fig4c)

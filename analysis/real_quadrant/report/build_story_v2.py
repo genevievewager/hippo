@@ -293,8 +293,12 @@ def story_v2(n, P):
         f"{len(cont)} sessions ({cont_txt}); "
         f"{P.get('n_capped', '?')} sessions d-capped by floor(n_HF/2); "
         f"two animals contribute one session each; cell-type figure still partial; "
-        f"nonlinear dynamics proper untested. Next: Report 1 mirror of the Iso+LDS / "
-        f"Kalman readout result; figure-set polish.",
+        f"nonlinear dynamics proper untested. Deployment guard: a Kalman decoder "
+        f"observed through too few dimensions (d = 2 here) diverges beyond the arena "
+        f"(NE 6.2 in one session under Ridge-selected d); the decoder has no boundary — "
+        f"require an observability / minimum-d check and clamp predictions to the arena "
+        f"polygon. Next: Report 1 mirror of the Iso+LDS / Kalman readout result; "
+        f"figure-set polish.",
         BODY,
     ))
 
@@ -311,22 +315,27 @@ def story_v2(n, P):
         BODY,
     ))
     items.append(Paragraph(
+        f"PCA+Kalman (d by Kalman inner-CV, not Ridge PCA): "
+        f"kalman_pca−kalman_raw {P.get('kalman_pca_vs_raw', float('nan')):+.3f} "
+        f"({P.get('kalman_pca_vs_raw_k', '?')}/{P.get('kalman_pca_vs_raw_n', '?')}); "
+        f"selected d per session listed in the §13 table / kalman_report.json. "
         f"Descriptive (not pre-registered): kalman_raw−lds_smooth "
         f"{P.get('kalman_vs_lds_smooth', float('nan')):+.3f} "
-        f"({P.get('kalman_vs_lds_smooth_k', '?')}/{P.get('kalman_vs_lds_smooth_n', '?')}). "
-        f"PCA+Kalman is provisional and off this page: full-rank PCA "
-        f"(d = n_units) matches kalman_raw to float tolerance on all 12 sessions, "
-        f"so raw+Kalman numbers stand; the prior kalman_pca−kalman_raw ≈ +0.36 "
-        f"was an artifact of Ridge-selected d (e.g. d = 2 on one session), not a "
-        f"broken transform — see kalman_pca_d_sweep.json.",
+        f"({P.get('kalman_vs_lds_smooth_k', '?')}/{P.get('kalman_vs_lds_smooth_n', '?')}).",
         BODY,
     ))
     items.append(Paragraph(
         f"A13 kalman_raw: null-at-floor {P.get('kalman_a13_null', '?')}; "
         f"observed-below {P.get('kalman_a13_obs', '?')}; "
         f"session PASS {P.get('kalman_a13_sess', '?')}. "
-        f"A9 kalman_raw step: median p50 {P.get('kalman_a9_p50', float('nan')):.3f} ms, "
-        f"p99 {P.get('kalman_a9_p99', float('nan')):.3f} ms (12 sessions). "
+        f"A13 kalman_pca: null-at-floor {P.get('kalman_pca_a13_null', '?')}; "
+        f"observed-below {P.get('kalman_pca_a13_obs', '?')}; "
+        f"session PASS {P.get('kalman_pca_a13_sess', '?')}. "
+        f"A9 kalman_raw step: median p50 "
+        f"{float(P['kalman_a9_p50']) if P.get('kalman_a9_p50') is not None else float('nan'):.3f} ms, "
+        f"p99 "
+        f"{float(P['kalman_a9_p99']) if P.get('kalman_a9_p99') is not None else float('nan'):.3f} ms "
+        f"(12 sessions). "
         f"V2_PLAN §13 commit {P.get('kalman_plan_sha', '?')} at "
         f"{P.get('kalman_plan_time', '?')}; cohort run start "
         f"{P.get('kalman_run_start', '?')}.",
@@ -400,6 +409,18 @@ def legends_v2(n, P):
         f"Cohort swap Δ raw+EMA = {P.get('cohort_ema', float('nan')):+.4f}; "
         f"LDS+EMA = {P.get('cohort_lds', float('nan')):+.4f}. "
         f"Headline also shows sensitivity and bridge_hf rows.",
+    )
+    L["FigS4_failure_modes"] = (
+        "Figure S4 | Failure modes and spatial error maps.",
+        f"<b>a</b>, Spatial error maps on the whole test block; Ridge row includes +EMA; "
+        f"kNN row uses unsmoothed methods. <b>b</b>, Centre-pull slopes (Ridge). "
+        f"<b>c</b>, Error CDF / chance (Ridge). <b>d</b>, Jump rate "
+        f"(&gt; 20 cm / 50 ms step, Ridge). "
+        f"<b>Note:</b> a Kalman decoder observed through too few dimensions "
+        f"(d = 2 here) diverges beyond the arena (NE 6.2 in one session under "
+        f"Ridge-selected d); the decoder has no boundary — deployment needs an "
+        f"observability / minimum-d check and clamp to the arena polygon. "
+        f"N = {n['n_ani']}.",
     )
     return L
 

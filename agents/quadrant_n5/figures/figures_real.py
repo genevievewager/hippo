@@ -152,7 +152,7 @@ KALMAN_CONTRASTS = [
     ("lds", "kalman_raw", "LDS vs Kalman"),
     ("kalman_raw", "raw_lag", "Kalman vs history"),
     ("lds_smooth", "kalman_raw", "LDS+EMA vs Kalman"),
-    # kalman_pca vs kalman_raw is provisional (Ridge-selected d; see d-sweep)
+    ("kalman_pca", "kalman_raw", "PCA+Kalman vs Kalman"),
 ]
 KALMAN_DM_CONTRASTS = [
     ("kalman_dm", "dm", "DM+Kalman vs DM"),
@@ -1443,6 +1443,7 @@ def fig6(D, out, **kw):
     c_lk = _contrast(D, "lds", "kalman_raw", "ridge").values
     c_kh = _contrast(D, "kalman_raw", "raw_lag", "ridge").values
     c_ks = _contrast(D, "kalman_raw", "lds_smooth", "ridge").values
+    c_kp = _contrast(D, "kalman_pca", "kalman_raw", "ridge").values
     n1 = len(c1)
     heads = [
         ("1  Temporal integration helps." if c1.mean() < 0 else "1  Temporal integration does not help.",
@@ -1481,8 +1482,10 @@ def fig6(D, out, **kw):
             f"Kalman−hist {_sgn(c_kh.mean()) if len(c_kh) else 'n/a'} "
             f"({neg(c_kh)}/{len(c_kh) if len(c_kh) else 0}); "
             f"Kalman−LDS+EMA (descriptive) {_sgn(c_ks.mean()) if len(c_ks) else 'n/a'} "
-            f"({neg(c_ks)}/{len(c_ks) if len(c_ks) else 0}). "
-            "PCA+Kalman provisional (off story; Ridge-selected d).",
+            f"({neg(c_ks)}/{len(c_ks) if len(c_ks) else 0}); "
+            f"PCA+Kalman−Kalman (Kalman inner-CV d) "
+            f"{_sgn(c_kp.mean()) if len(c_kp) else 'n/a'} "
+            f"({neg(c_kp)}/{len(c_kp) if len(c_kp) else 0}).",
         ))
     c9 = _contrast(D, "isomap_lds_smooth", "raw_smooth", "ridge").values
     c10 = _contrast(D, "isomap_lds_smooth", "lds_smooth", "ridge").values
@@ -2077,6 +2080,15 @@ def figS4(D, out, **kw):
             ax.text(-0.5, tj + 0.001, "true path", fontsize=5.3, color=INK2, ha="left", va="bottom")
         _xt(ax, reps_j, fs=6)
         ax.set_ylabel("Jump fraction"); ax.set_xlim(-0.6, len(reps_j) - 0.4); ax.set_ylim(-0.005, None)
+    # Deployment failure note (Ridge-selected-d Kalman at d=2; not the reported row)
+    _note(
+        fig, 0.06, 0.012,
+        "Kalman failure mode: observed through too few dimensions (d = 2 here) the "
+        "decoder diverges beyond the arena (NE 6.2 in one session under Ridge-selected d); "
+        "it has no boundary — require an observability / minimum-d check and clamp to the "
+        "arena polygon.",
+        fs=5.2,
+    )
     save(fig, out, "FigS4_failure_modes")
 
 

@@ -17,12 +17,17 @@ from typing import Any
 
 import numpy as np
 
+from sklearn.decomposition import PCA
+
 from realtime.dynamic_latents.kalman_readout import (
     block_reset_mask,
     fit_kalman_readout,
 )
-from realtime.quadrant_n5 import load_quadrant_n5_yaml
+from realtime.quadrant_n5 import inner_cv_block_masks, load_quadrant_n5_yaml
 from realtime.quadrant_n5_run import _euclid, record_a13
+
+# Same extended grid as Phase A PCA (base latent_dims + 40/80).
+KALMAN_PCA_D_GRID = (2, 3, 5, 10, 20, 40, 80)
 
 REPO = Path(__file__).resolve().parents[2]
 M3V2 = REPO / "outputs" / "real_quadrant" / "m3_v2"
@@ -160,6 +165,75 @@ def _a13_kalman(
     })
 
 
+def select_kalman_pca_d(
+    Z_raw: np.ndarray,
+    xy: np.ndarray,
+    times: np.ndarray,
+    train_ok: np.ndarray,
+    cfg: dict[str, Any],
+    *,
+    dt: float = 0.05,
+    d_grid: tuple[int, ...] = KALMAN_PCA_D_GRID,
+) -> dict[str, Any]:
+    """Choose PCA d by inner-CV median error of the Kalman readout itself.
+
+    Nested PCA: per fold, fit PCA on fold-train at ``d_max``, slice ``d``;
+    fit Kalman on fold-train; score median Euclidean error on fold-val.
+    Select the lowest median-of-fold-medians (tie → smaller d).
+    """
+    split = cfg["split"]
+    idx_ok = np.where(train_ok)[0]
+    n_u = int(Z_raw.shape[1])
+    n_train = int(train_ok.sum())
+    d_max = min(max(d_grid), n_u, max(1, n_train - 1))
+    dims = [int(d) for d in d_grid if 1 <= int(d) <= d_max]
+    if not dims:
+        dims = [d_max]
+    folds = inner_cv_block_masks(
+        times[train_ok],
+        n_blocks=int(split["inner_cv_blocks"]),
+        gap_s=float(split["gap_s"]),
+    )
+    per_d: dict[int, list[float]] = {d: [] for d in dims}
+    for tr, va in folds:
+        fit_mask = np.zeros(len(train_ok), dtype=bool)
+        fit_mask[idx_ok[tr]] = True
+        val_mask = np.zeros(len(train_ok), dtype=bool)
+        val_mask[idx_ok[va]] = True
+        if int(fit_mask.sum()) < 8 or int(val_mask.sum()) < 4:
+            continue
+        pca = PCA(n_components=d_max, svd_solver="full")
+        pca.fit(Z_raw[fit_mask])
+        Z = pca.transform(Z_raw)
+        for d in dims:
+            try:
+                model = fit_kalman_readout(
+                    Z[:, :d], xy, times, fit_mask, dt=dt,
+                )
+            except Exception:
+                continue
+            pred = model.filter_xy(Z[:, :d], times)
+            ok = val_mask & np.isfinite(xy).all(1) & np.isfinite(pred).all(1)
+            if int(ok.sum()) < 4:
+                continue
+            med = float(np.median(np.linalg.norm(pred[ok] - xy[ok], axis=1)))
+            per_d[d].append(med)
+    scores = {
+        d: float(np.median(v)) for d, v in per_d.items() if v
+    }
+    if not scores:
+        raise RuntimeError("kalman_pca inner CV: no fold scores")
+    # lowest median error; tie → smaller d
+    best_d = min(scores.keys(), key=lambda d: (scores[d], d))
+    return {
+        "selected_d": int(best_d),
+        "d_grid": dims,
+        "inner_cv_median_cm": scores,
+        "n_folds_scored": {d: len(per_d[d]) for d in dims},
+        "selection_rule": "kalman_readout_inner_cv_median_euclid",
+    }
+
+
 def run_one_arm(
     pack: dict[str, Any],
     *,
@@ -167,6 +241,8 @@ def run_one_arm(
     Y: np.ndarray,
     cfg: dict[str, Any],
     dt: float = 0.05,
+    selected_d: int | None = None,
+    d_select_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     times = pack["times"]
     xy = pack["xy"]
@@ -189,10 +265,16 @@ def run_one_arm(
         observed_median=med, floor_median=floor, dt=dt,
     )
     a9 = model.measure_step_latency_ms(Y[eval_mask], n_steps=min(500, int(eval_mask.sum())))
-    return {
+    if method == "kalman_raw":
+        sel_d = None
+    elif selected_d is not None:
+        sel_d = int(selected_d)
+    else:
+        sel_d = int(pack["pca_d"])
+    out: dict[str, Any] = {
         "method": method,
         "status": "ok",
-        "selected_d": None if method == "kalman_raw" else int(pack["pca_d"]),
+        "selected_d": sel_d,
         "ridge_median_cm": med,
         "normalized_error": float(norm),
         "knn_median_cm": None,
@@ -211,6 +293,10 @@ def run_one_arm(
         "git_sha": _git_sha(),
         "ridge": {"median": med, "mean": float(err["mean"]), "p90": float(err["p90"])},
     }
+    if d_select_info is not None:
+        out["d_selection"] = d_select_info
+        out["ridge_pca_selected_d"] = int(pack["pca_d"])
+    return out
 
 
 def _patch_session_report(session: str, rows: list[dict[str, Any]]) -> None:
@@ -243,25 +329,54 @@ def _patch_session_report(session: str, rows: list[dict[str, Any]]) -> None:
     path.write_text(json.dumps(report, indent=2) + "\n")
 
 
-def run_session(session: str, cfg: dict[str, Any]) -> dict[str, Any]:
+def run_session(
+    session: str,
+    cfg: dict[str, Any],
+    *,
+    reuse_raw: bool = True,
+) -> dict[str, Any]:
     pack = _load_session(session)
-    raw_row = run_one_arm(pack, method="kalman_raw", Y=pack["Z_raw"], cfg=cfg)
-    Z_pca = pack["Z_pca"][:, : int(pack["pca_d"])]
-    pca_row = run_one_arm(pack, method="kalman_pca", Y=Z_pca, cfg=cfg)
     out_dir = OUT_ROOT / session
     out_dir.mkdir(parents=True, exist_ok=True)
-    for row in (raw_row, pca_row):
-        (out_dir / f"{row['method']}.json").write_text(json.dumps(row, indent=2) + "\n")
-        # also drop beside other method JSONs for tidy extract
-        (pack["dir"] / f"{row['method']}.json").write_text(json.dumps(row, indent=2) + "\n")
+
+    raw_path = out_dir / "kalman_raw.json"
+    if reuse_raw and raw_path.is_file():
+        raw_row = json.loads(raw_path.read_text())
+    else:
+        raw_row = run_one_arm(pack, method="kalman_raw", Y=pack["Z_raw"], cfg=cfg)
+        raw_path.write_text(json.dumps(raw_row, indent=2) + "\n")
+        (pack["dir"] / "kalman_raw.json").write_text(json.dumps(raw_row, indent=2) + "\n")
+
+    # PCA+Kalman: d by Kalman inner CV (not Ridge PCA's primary_d).
+    d_info = select_kalman_pca_d(
+        pack["Z_raw"], pack["xy"], pack["times"], pack["train_ok"], cfg,
+    )
+    d_sel = int(d_info["selected_d"])
+    d_fit = min(
+        max(KALMAN_PCA_D_GRID),
+        int(pack["Z_raw"].shape[1]),
+        max(1, int(pack["train_ok"].sum()) - 1),
+    )
+    pca = PCA(n_components=d_fit, svd_solver="full")
+    pca.fit(pack["Z_raw"][pack["train_ok"]])
+    Z_pca = pca.transform(pack["Z_raw"])[:, :d_sel]
+    pca_row = run_one_arm(
+        pack, method="kalman_pca", Y=Z_pca, cfg=cfg,
+        selected_d=d_sel, d_select_info=d_info,
+    )
+    (out_dir / "kalman_pca.json").write_text(json.dumps(pca_row, indent=2) + "\n")
+    (pack["dir"] / "kalman_pca.json").write_text(json.dumps(pca_row, indent=2) + "\n")
     _patch_session_report(session, [raw_row, pca_row])
     return {
         "session": session,
         "kalman_raw": raw_row["normalized_error"],
         "kalman_pca": pca_row["normalized_error"],
-        "a9_raw": raw_row["a9_latency"],
-        "a13_raw": raw_row["a13_status"],
+        "selected_d": d_sel,
+        "ridge_pca_selected_d": int(pack["pca_d"]),
+        "a9_raw": raw_row.get("a9_latency"),
+        "a13_raw": raw_row.get("a13_status"),
         "a13_pca": pca_row["a13_status"],
+        "d_selection": d_info,
     }
 
 
@@ -280,14 +395,23 @@ def aggregate(cohort: dict[str, Any]) -> dict[str, Any]:
     animal_of = _session_animal_map(cohort)
     sessions = [s["session"] for s in cohort["selected_sessions"]]
     s_lab = _s_labels(sessions)
-    # per-session norms
+    # per-session norms + Kalman-selected d
     sess_rows = []
     for session in sessions:
         norms = _baseline_norms(session)
+        pca_j = OUT_ROOT / session / "kalman_pca.json"
+        sel_d = None
+        ridge_d = None
+        if pca_j.is_file():
+            blob = json.loads(pca_j.read_text())
+            sel_d = blob.get("selected_d")
+            ridge_d = blob.get("ridge_pca_selected_d")
         sess_rows.append({
             "session": session,
             "S": s_lab[session],
             "animal": animal_of[session],
+            "selected_d": sel_d,
+            "ridge_pca_selected_d": ridge_d,
             **{k: norms.get(k) for k in (
                 "kalman_raw", "kalman_pca", "raw_smooth", "raw_lag", "lds", "pca_smooth",
             )},
@@ -330,6 +454,7 @@ def aggregate(cohort: dict[str, Any]) -> dict[str, Any]:
         contrast("kalman_raw", "raw_smooth"),
         contrast("lds", "kalman_raw"),
         contrast("kalman_raw", "raw_lag"),
+        contrast("kalman_pca", "kalman_raw"),
     ]
     return {
         "git_sha": _git_sha(),
@@ -343,6 +468,7 @@ def aggregate(cohort: dict[str, Any]) -> dict[str, Any]:
             a: dict(m) for a, m in animal_means.items()
         },
         "contrasts": contrasts,
+        "kalman_pca_d_rule": "kalman_readout_inner_cv_median_euclid",
         "expectation_note": (
             "LDS wins (lds - kalman_raw < 0) → gain in latent state; "
             "tie (|mean| < 0.01 / mixed signs) → temporal integration."
@@ -402,16 +528,23 @@ def main() -> None:
             f"{c['n_a_better']}/{c['n_animals']} | "
             f"{c['n_b_better']} |"
         )
-    lines += ["", "## Per-session NE (S-labels)", "",
-              "| S | animal | kalman_raw | raw_smooth | lds | raw_lag |",
-              "| --- | --- | ---: | ---: | ---: | ---: |"]
+    lines += [
+        "",
+        "## Per-session NE (S-labels)",
+        "",
+        "| S | animal | d_kalman | d_ridgePCA | kalman_raw | kalman_pca | raw_smooth | lds |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
     for r in agg["sessions"]:
         def fmt(k):
             v = r.get(k)
             return f"{v:.3f}" if v is not None else "—"
         lines.append(
-            f"| {r['session']} | {r['animal']} | {fmt('kalman_raw')} | "
-            f"{fmt('raw_smooth')} | {fmt('lds')} | {fmt('raw_lag')} |"
+            f"| {r['session']} | {r['animal']} | "
+            f"{r.get('selected_d') if r.get('selected_d') is not None else '—'} | "
+            f"{r.get('ridge_pca_selected_d') if r.get('ridge_pca_selected_d') is not None else '—'} | "
+            f"{fmt('kalman_raw')} | {fmt('kalman_pca')} | "
+            f"{fmt('raw_smooth')} | {fmt('lds')} |"
         )
     md = "\n".join(lines) + "\n"
     (OUT_ROOT / "contrasts.md").write_text(md)

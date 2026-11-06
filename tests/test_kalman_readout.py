@@ -110,3 +110,24 @@ def test_kalman_pca_fullrank_matches_raw():
         both = np.isfinite(pred_raw).all(1) & np.isfinite(pred_pca).all(1)
         max_abs = float(np.max(np.abs(pred_raw[both] - pred_pca[both])))
         assert max_abs < 1e-6, f"seed={seed} max_abs={max_abs:.3e}"
+
+
+def test_select_kalman_pca_d_prefers_informative_d():
+    """Inner-CV d selection should avoid degenerate low-d when higher d helps."""
+    from analysis.real_quadrant.run_kalman_readout import select_kalman_pca_d
+    from realtime.quadrant_n5 import load_quadrant_n5_yaml
+
+    rng = np.random.default_rng(0)
+    n, n_obs = 800, 24
+    times = np.arange(n) * 0.05
+    # kinematic path
+    xy = np.column_stack([10 + 0.05 * np.arange(n), 10 + 0.02 * np.sin(np.arange(n) / 20)])
+    # observations: full-rank signal of position + noise
+    H = rng.normal(size=(n_obs, 2))
+    Y = xy @ H.T + 0.3 * rng.normal(size=(n, n_obs))
+    train = np.zeros(n, dtype=bool)
+    train[:500] = True
+    cfg = load_quadrant_n5_yaml()
+    info = select_kalman_pca_d(Y, xy, times, train, cfg, d_grid=(2, 5, 10, 20))
+    assert info["selected_d"] >= 5, info
+    assert info["selection_rule"] == "kalman_readout_inner_cv_median_euclid"
