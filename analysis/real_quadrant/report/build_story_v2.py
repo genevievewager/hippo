@@ -42,11 +42,18 @@ def _load_extra(data_dir: str) -> dict:
         ("data_a13_fails.csv", "a13_fail"),
         ("data_headline.csv", "headline"),
         ("data_contrasts_addendum.csv", "contrasts_add"),
+        ("data_contrasts.csv", "contrasts"),
     ):
         p = d / name
         out[key] = pd.read_csv(p) if p.is_file() else pd.DataFrame()
     plat_p = d / "data_plateau.json"
     out["plateau"] = json.loads(plat_p.read_text()) if plat_p.is_file() else {}
+    # §13 Kalman report block (cohort artifact; not rewritten by extract_tidy)
+    kal_p = REPO / "outputs" / "real_quadrant" / "m3_v2" / "kalman_readout" / "kalman_report.json"
+    out["kalman_report"] = json.loads(kal_p.read_text()) if kal_p.is_file() else {}
+    # Phase B behaviour headline (FINAL table under reports/report2)
+    beh_p = REPO / "reports" / "report2" / "FINAL_PHASEB_TABLE.json"
+    out["phaseb"] = json.loads(beh_p.read_text()) if beh_p.is_file() else {}
     return out
 
 
@@ -76,6 +83,106 @@ def _prose(extra: dict, n: dict) -> dict:
         if dm is not None:
             P["dm_k"], P["dm_worse"], P["dm_n"] = int(dm.n_a_better), int(dm.n_b_better), int(dm.n_animals)
 
+    # §13 Kalman: prefer kalman_report.json; else aggregate tidy contrasts.
+    def _agg_ctr(a, b):
+        ctr = extra.get("contrasts")
+        if ctr is None or getattr(ctr, "empty", True) or not {"a", "b", "delta"} <= set(ctr.columns):
+            return None
+        sub = ctr[(ctr.a == a) & (ctr.b == b)]
+        if "decoder" in sub.columns:
+            sub = sub[sub.decoder == "ridge"]
+        if sub.empty:
+            return None
+        d = sub.delta.astype(float)
+        return {"mean": float(d.mean()), "k": int((d < 0).sum()), "n": int(len(d))}
+
+    krpt = extra.get("kalman_report") or {}
+    by_pair = {
+        (c["a"], c["b"]): c for c in (krpt.get("contrasts") or [])
+    }
+
+    def _fill(key_mean, key_k, key_n, a, b):
+        row = by_pair.get((a, b))
+        if row is not None:
+            P[key_mean] = float(row["mean_delta"])
+            P[key_k] = int(row["n_a_better"])
+            P[key_n] = int(row["n_animals"])
+            return
+        agg = _agg_ctr(a, b)
+        if agg is not None:
+            P[key_mean], P[key_k], P[key_n] = agg["mean"], agg["k"], agg["n"]
+
+    _fill("kalman_vs_ema", "kalman_vs_ema_k", "kalman_vs_ema_n", "kalman_raw", "raw_smooth")
+    _fill("lds_vs_kalman", "lds_vs_kalman_k", "lds_vs_kalman_n", "lds", "kalman_raw")
+    _fill("kalman_vs_lag", "kalman_vs_lag_k", "kalman_vs_lag_n", "kalman_raw", "raw_lag")
+    _fill("kalman_pca_vs_raw", "kalman_pca_vs_raw_k", "kalman_pca_vs_raw_n", "kalman_pca", "kalman_raw")
+    _fill("kalman_vs_lds_smooth", "kalman_vs_lds_smooth_k", "kalman_vs_lds_smooth_n",
+          "kalman_raw", "lds_smooth")
+    # Iso+LDS (for takeaway 2)
+    for a, b, pref in (
+        ("isomap_lds", "isomap", "iso_vs_iso"),
+        ("isomap_lds", "lds", "iso_vs_lds"),
+    ):
+        agg = _agg_ctr(a, b)
+        if agg is not None:
+            P[f"{pref}_mean"], P[f"{pref}_k"], P[f"{pref}_n"] = agg["mean"], agg["k"], agg["n"]
+
+    if "lds_vs_kalman" in P:
+        mean = float(P["lds_vs_kalman"])
+        k, n = int(P["lds_vs_kalman_k"]), int(P["lds_vs_kalman_n"])
+        if mean < -0.01 and k >= (n + 1) // 2:
+            P["kalman_verdict"] = (
+                "Unsmoothed LDS (pre-registered) wins → gain in the latent neural state."
+            )
+        elif abs(mean) < 0.01:
+            P["kalman_verdict"] = "Tie vs unsmoothed LDS → dynamics axis is temporal integration."
+        else:
+            P["kalman_verdict"] = (
+                "Kalman beats unsmoothed LDS (pre-registered lds−kalman_raw) → "
+                "dynamics-axis gain is temporal integration of the readout, not a richer latent."
+            )
+    P["kalman_plan_time"] = krpt.get("plan_commit_time")
+    P["kalman_run_start"] = krpt.get("run_start_time")
+    P["kalman_plan_sha"] = (krpt.get("plan_sha") or "")[:8]
+    a9 = krpt.get("a9") or {}
+    P["kalman_a9_p50"] = a9.get("p50_ms_median_over_sessions")
+    P["kalman_a9_p99"] = a9.get("p99_ms_median_over_sessions")
+    for row in krpt.get("a13") or []:
+        m = row.get("method")
+        if m == "kalman_raw":
+            P["kalman_a13_null"] = row.get("null_at_floor")
+            P["kalman_a13_obs"] = row.get("observed_below_floor")
+            P["kalman_a13_sess"] = row.get("session_pass")
+        elif m == "kalman_pca":
+            P["kalman_pca_a13_null"] = row.get("null_at_floor")
+            P["kalman_pca_a13_obs"] = row.get("observed_below_floor")
+            P["kalman_pca_a13_sess"] = row.get("session_pass")
+
+    # Phase B behaviour headlines for takeaway (3)
+    pb = extra.get("phaseb") or {}
+    by_t = {r["target"]: r for r in (pb.get("rows") or []) if "target" in r}
+    hd = by_t.get("head_direction") or {}
+    wall = by_t.get("wall_distance_bin") or by_t.get("distance_to_wall") or {}
+    speed = by_t.get("speed") or {}
+    accel = by_t.get("acceleration") or {}
+    # HD degrees from phaseB session tidy when present
+    hd_deg_p = REPO / "reports" / "report2" / "phaseB" / "data" / "data_errors_session.csv"
+    if hd_deg_p.is_file():
+        hdf = pd.read_csv(hd_deg_p)
+        sub = hdf[
+            (hdf.form == "v2")
+            & (hdf.target == "head_direction")
+            & (hdf.readout == "ridge_ema")
+            & (hdf.rep == "raw")
+        ]
+        if not sub.empty and "median_error_deg" in sub.columns:
+            P["hd_deg"] = float(sub.groupby("animal").median_error_deg.mean().mean())
+    P["wall_direct_ne"] = wall.get("direct_NE_rawEMA")
+    P["wall_derived_ne"] = wall.get("derived_NE_learned")
+    P["wall_direct_better"] = wall.get("animal_direct_better")
+    P["speed_ne"] = speed.get("direct_NE_rawEMA")
+    P["accel_ne"] = accel.get("direct_NE_rawEMA")
+    P["accel_obs"] = accel.get("A13_obs_below")
     d1 = extra.get("decomp")
     if d1 is not None and not d1.empty:
         for rep, key in (("raw_smooth", "unit_ema"), ("lds_smooth", "unit_lds")):
@@ -143,84 +250,100 @@ def story_v2(n, P):
         SM,
     ))
 
-    items.append(Paragraph("Three takeaways", H2))
+    items.append(Paragraph("Four takeaways", H2))
     items.append(Paragraph(
-        f"<b>(1)</b> Every Report 2 conclusion holds when decoding from hippocampal-formation "
-        f"units only.",
+        f"<b>(1)</b> HF-only: every Report 2 / v1 conclusion holds on hippocampal-formation "
+        f"units alone. Removing non-HF units costs about 0.03 normalized error "
+        f"(~1.2 cm; unit-set Δ raw+EMA = {P.get('unit_ema', float('nan')):+.4f}); "
+        f"cohort re-selection changes almost nothing "
+        f"(Δ raw+EMA = {P.get('cohort_ema', float('nan')):+.4f}).",
         BODY,
     ))
     items.append(Paragraph(
-        f"<b>(2)</b> Removing non-HF units costs about 0.03 normalized error (~1.2 cm) on the "
-        f"same sessions (exact unit-set Δ raw+EMA = "
-        f"{P.get('unit_ema', float('nan')):+.4f}); the cohort re-selection changes almost "
-        f"nothing (Δ raw+EMA = {P.get('cohort_ema', float('nan')):+.4f}).",
+        f"<b>(2)</b> Temporal integration is the lever: Raw+EMA helps in "
+        f"{P.get('ema_k', '?')}/{P.get('ema_n', '?')} animals; a Kalman decoder on raw "
+        f"counts beats EMA "
+        f"({P.get('kalman_vs_ema', float('nan')):+.3f}, "
+        f"{P.get('kalman_vs_ema_k', '?')}/{P.get('kalman_vs_ema_n', '?')}) "
+        f"and every latent model tested; Isomap+Kalman adds nothing over static Isomap "
+        f"(Δ {P.get('iso_vs_iso_mean', float('nan')):+.3f}, "
+        f"{P.get('iso_vs_iso_k', '?')}/{P.get('iso_vs_iso_n', '?')}) and loses to "
+        f"unsmoothed LDS "
+        f"({P.get('iso_vs_lds_mean', float('nan')):+.3f}, "
+        f"{P.get('iso_vs_lds_k', '?')}/{P.get('iso_vs_lds_n', '?')}). "
+        f"So the dynamics-axis gain sits at the readout, not in a richer latent.",
         BODY,
     ))
+    hd = P.get("hd_deg", float("nan"))
     items.append(Paragraph(
-        f"<b>(3)</b> Time still matters more than geometry: smoothing helps in "
-        f"{P.get('ema_k', '?')}/{P.get('ema_n', '?')} animals; a dynamic latent model only "
-        f"ties it; compression adds nothing.",
+        f"<b>(3)</b> Behaviours (Phase B, HF-only): head direction ≈ {hd:.0f}° median error "
+        f"(raw+EMA); wall proximity only when read directly "
+        f"(direct NE {P.get('wall_direct_ne', float('nan')):.2f} vs derived "
+        f"{P.get('wall_derived_ne', float('nan')):.2f}; "
+        f"direct better {P.get('wall_direct_better', '?')}); "
+        f"speed modest (raw+EMA NE {P.get('speed_ne', float('nan')):.2f}); "
+        f"acceleration none (NE {P.get('accel_ne', float('nan')):.2f}; "
+        f"A13 observed-below {P.get('accel_obs', '?')}).",
+        BODY,
+    ))
+    cont = P.get("cont") or []
+    cont_txt = ", ".join(f"{v:.3f}" for v in cont) if cont else "none"
+    items.append(Paragraph(
+        f"<b>(4)</b> Limitations and next: RegionConfidence ignored; containment flags on "
+        f"{len(cont)} sessions ({cont_txt}); "
+        f"{P.get('n_capped', '?')} sessions d-capped by floor(n_HF/2); "
+        f"two animals contribute one session each; cell-type figure still partial; "
+        f"nonlinear dynamics proper untested. Next: Report 1 mirror of the Iso+LDS / "
+        f"Kalman readout result; figure-set polish.",
         BODY,
     ))
 
-    items.append(Paragraph("v1 → v2 decomposition", H2))
+    items.append(Paragraph("Kalman readout (§13)", H2))
     items.append(Paragraph(
-        f"Unit set (same 10 sessions, all units → HF-only), normalized error: "
-        f"raw+EMA {P.get('unit_ema', float('nan')):+.4f} (~+0.03); "
-        f"LDS+EMA {P.get('unit_lds', float('nan')):+.4f}. "
-        f"Cohort swap (v2 − v1-cohort-HF): raw+EMA {P.get('cohort_ema', float('nan')):+.4f} (~0); "
-        f"LDS+EMA {P.get('cohort_lds', float('nan')):+.4f} (~+0.01).",
+        f"Pre-registered (animal-level Ridge NE, a−b; negative = a better): "
+        f"kalman_raw−raw_smooth {P.get('kalman_vs_ema', float('nan')):+.3f} "
+        f"({P.get('kalman_vs_ema_k', '?')}/{P.get('kalman_vs_ema_n', '?')}); "
+        f"unsmoothed LDS−kalman_raw {P.get('lds_vs_kalman', float('nan')):+.3f} "
+        f"({P.get('lds_vs_kalman_k', '?')}/{P.get('lds_vs_kalman_n', '?')}); "
+        f"kalman_raw−raw_lag {P.get('kalman_vs_lag', float('nan')):+.3f} "
+        f"({P.get('kalman_vs_lag_k', '?')}/{P.get('kalman_vs_lag_n', '?')}). "
+        f"{P.get('kalman_verdict', '')}",
+        BODY,
+    ))
+    items.append(Paragraph(
+        f"Also: kalman_pca−kalman_raw {P.get('kalman_pca_vs_raw', float('nan')):+.3f} "
+        f"({P.get('kalman_pca_vs_raw_k', '?')}/{P.get('kalman_pca_vs_raw_n', '?')}) — "
+        f"PCA before Kalman does not help. "
+        f"Descriptive (not pre-registered): kalman_raw−lds_smooth "
+        f"{P.get('kalman_vs_lds_smooth', float('nan')):+.3f} "
+        f"({P.get('kalman_vs_lds_smooth_k', '?')}/{P.get('kalman_vs_lds_smooth_n', '?')}).",
+        BODY,
+    ))
+    items.append(Paragraph(
+        f"A13 kalman_raw: null-at-floor {P.get('kalman_a13_null', '?')}; "
+        f"observed-below {P.get('kalman_a13_obs', '?')}; "
+        f"session PASS {P.get('kalman_a13_sess', '?')}. "
+        f"A13 kalman_pca: null-at-floor {P.get('kalman_pca_a13_null', '?')}; "
+        f"observed-below {P.get('kalman_pca_a13_obs', '?')}; "
+        f"session PASS {P.get('kalman_pca_a13_sess', '?')}. "
+        f"A9 kalman_raw step: median p50 {P.get('kalman_a9_p50', float('nan')):.3f} ms, "
+        f"p99 {P.get('kalman_a9_p99', float('nan')):.3f} ms (12 sessions). "
+        f"V2_PLAN §13 commit {P.get('kalman_plan_sha', '?')} at "
+        f"{P.get('kalman_plan_time', '?')}; cohort run start "
+        f"{P.get('kalman_run_start', '?')}.",
         BODY,
     ))
 
-    items.append(Paragraph("The answer (HF-only cohort)", H2))
+    items.append(Paragraph("Position cohort (brief)", H2))
     items.append(Paragraph(
-        f"Temporal integration helps in every animal (raw+EMA &lt; raw, "
-        f"{P.get('ema_k', '?')}/{P.get('ema_n', '?')}). "
-        f"LDS+EMA vs raw+EMA: {P.get('lds_k', '?')}/{P.get('lds_n', '?')} animals, "
-        f"mean Δ {P.get('lds_delta', float('nan')):+.3f} (below the 0.01 threshold — a tie, as in v1). "
-        f"PCA vs raw {P.get('pca_k', '?')}/{P.get('pca_n', '?')} better "
-        f"({P.get('pca_worse', '?')} worse); DM vs raw {P.get('dm_k', '?')}/{P.get('dm_n', '?')} better "
-        f"({P.get('dm_worse', '?')} worse). "
-        f"kNN vs Ridge on raw: {P.get('knn_k', '?')}/{P.get('knn_n', '?')} "
-        f"(the v1 kNN advantage shrank). "
+        f"LDS+EMA vs raw+EMA: {P.get('lds_k', '?')}/{P.get('lds_n', '?')}, "
+        f"mean Δ {P.get('lds_delta', float('nan')):+.3f} (tie). "
+        f"A13 primary: null {P.get('a13_null', '?')}/{P.get('a13_null_t', '?')}; "
+        f"observed {P.get('a13_obs', '?')}/{P.get('a13_obs_t', '?')}. "
         f"Mean cm: chance {P.get('v2_chance', n['floor_mean']):.2f}; "
         f"raw {P.get('v2_raw_cm', float('nan')):.2f}; "
         f"raw+EMA {P.get('v2_ema_cm', float('nan')):.2f}; "
         f"LDS+EMA {P.get('v2_lds_cm', float('nan')):.2f}.",
-        BODY,
-    ))
-
-    items.append(Paragraph("A13 / plateau", H2))
-    items.append(Paragraph(
-        f"A13: null at chance {P.get('a13_null', '?')}/{P.get('a13_null_t', '?')}; "
-        f"observed below floor {P.get('a13_obs', '?')}/{P.get('a13_obs_t', '?')}; "
-        f"{P.get('a13_fail_n', '?')} cells listed (kept in primary). "
-        f"Sensitivity form (drop at-chance session): raw+EMA / LDS+EMA = "
-        f"{P.get('sens_ema', float('nan')):.3f} / {P.get('sens_lds', float('nan')):.3f} — "
-        f"same conclusions. "
-        f"Signed median Δ (d=80−40): LDS {P.get('lds_signed', float('nan')):+.3f} "
-        f"(no improvement; plateaued), PCA {P.get('pca_signed', float('nan')):+.3f} "
-        f"(at the threshold).",
-        BODY,
-    ))
-
-    items.append(Paragraph("What this does not show", H2))
-    cont = P.get("cont") or []
-    cont_txt = ", ".join(f"{v:.3f}" for v in cont) if cont else "none"
-    items.append(Paragraph(
-        f"RegionConfidence ignored (Region used as given). Containment flags on "
-        f"{len(cont)} sessions ({cont_txt}; decoded, flagged). "
-        f"d unit-limited ({P.get('n_capped', '?')} sessions capped below d=80 by floor(n_HF/2)). "
-        f"Two animals contribute one session each. Behaviours and cell-type figure not yet "
-        f"included. Position-only; Phase B pending.",
-        BODY,
-    ))
-
-    items.append(Paragraph("Next", H2))
-    items.append(Paragraph(
-        "Phase B behaviours (code ready, ~3 h). Fig 1B cell types (full). Fig 8. "
-        "Full figure set polish. Report 1 mirror.",
         BODY,
     ))
     return items
@@ -581,6 +704,8 @@ def build(figs_dir: str, out_pdf: str, data_dir: str, *, anon: bool = False) -> 
     for p in PdfReader(buf).pages:
         writer.add_page(p)
 
+    # ≤16-page set: Story, Fig1(+units), Fig2 (A13 in-panel), Figs3–7,
+    # S1–S4, appendix. No full-page section dividers / A13 supplement.
     main = [
         "Fig1_design", "Fig1B_hf_units", "Fig2_validity",
         "Fig3_quadrant_answer", "Fig4_mechanism", "Fig5_deployability",
@@ -588,24 +713,17 @@ def build(figs_dir: str, out_pdf: str, data_dir: str, *, anon: bool = False) -> 
     ]
     supp = [
         "FigS1_latent_d", "FigS2_a13_full",
-        "FigS3_trajectories_ridge", "FigS3_trajectories_knn",
-        "FigS4_failure_modes", "FigS5_phase8",
+        "FigS3_trajectories_ridge",
+        "FigS4_failure_modes",
     ]
     for name in main:
         ok = _add_fig_page(writer, figs_dir, name, L)
         if not ok:
             missing.append(name)
-            writer.add_page(_divider(f"Missing: {name}"))
-        if name == "Fig2_validity":
-            writer.add_page(_a13_page(extra, P, anon))
-
-    writer.add_page(_divider("Supplementary"))
     for name in supp:
         ok = _add_fig_page(writer, figs_dir, name, L)
         if not ok:
             missing.append(name)
-            writer.add_page(_divider(f"Missing: {name}"))
-
     writer.add_page(_methods_page(P))
 
     Path(out_pdf).parent.mkdir(parents=True, exist_ok=True)

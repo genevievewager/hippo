@@ -41,6 +41,7 @@ import argparse
 import json
 import os
 import sys
+import textwrap
 
 import numpy as np
 import pandas as pd
@@ -94,26 +95,40 @@ def save(fig, out, name):
 
 # ------------------------------------------------------------------ methods
 REPS_REAL = ["raw", "raw_smooth", "raw_lag", "pca", "pca_smooth", "dm", "dm_smooth",
-             "lds", "lds_smooth", "isomap", "gpfa_causal", "gpfa"]
+             "lds", "lds_smooth", "isomap", "isomap_lds", "isomap_lds_smooth",
+             "kalman_raw", "kalman_pca", "kalman_dm", "kalman_isomap",
+             "gpfa_causal", "gpfa"]
 
 SHORT = {**_SHORT, "raw_smooth": "Raw+EMA", "pca_smooth": "PCA+EMA", "dm_smooth": "DM+EMA",
-         "lds_smooth": "LDS+EMA", "gpfa_causal": "GPFA-c", "gpfa": "GPFA-off"}
+         "lds_smooth": "LDS+EMA", "isomap_lds": "Iso+LDS", "isomap_lds_smooth": "Iso+LDS+EMA",
+         "kalman_raw": "Kalman", "kalman_pca": "Kalman-PCA",
+         "kalman_dm": "DM+Kalman", "kalman_isomap": "Iso+Kalman",
+         "gpfa_causal": "GPFA-c", "gpfa": "GPFA-off"}
 COL = {**_COL, "raw_smooth": "#d3d1cb", "pca_smooth": "#9cc3f0", "dm_smooth": "#f5b79a",
-       "lds_smooth": "#8fdcbf", "gpfa_causal": "#b7ecd7"}
+       "lds_smooth": "#8fdcbf", "isomap_lds": "#c9a0dc", "isomap_lds_smooth": "#e0c6ef",
+       "kalman_raw": "#e8a838", "kalman_pca": "#f0c56e",
+       "kalman_dm": "#e89a50", "kalman_isomap": "#d4a017",
+       "gpfa_causal": "#b7ecd7"}
 EDGE = {**_EDGE, "raw_smooth": "#3a3936", "pca_smooth": "#1f5fae", "dm_smooth": "#c24e1e",
-        "lds_smooth": "#0e7a54", "gpfa_causal": "#0e7a54"}
+        "lds_smooth": "#0e7a54", "isomap_lds": "#7a3f9a", "isomap_lds_smooth": "#7a3f9a",
+        "kalman_raw": "#a66d00", "kalman_pca": "#a66d00",
+        "kalman_dm": "#a66d00", "kalman_isomap": "#a66d00",
+        "gpfa_causal": "#0e7a54"}
 MRK = {**_MRK, "raw_smooth": "o", "pca_smooth": "o", "dm_smooth": "D", "lds_smooth": "^",
+       "isomap_lds": "v", "isomap_lds_smooth": "v",
+       "kalman_raw": "P", "kalman_pca": "P", "kalman_dm": "P", "kalman_isomap": "P",
        "gpfa_causal": "X"}
-TINT = dict(_TINT)
-QUAD = tuple(_QUAD) + ("gpfa_causal",)
-QUAD_SET = set(QUAD) | {"pca_smooth", "dm_smooth", "lds_smooth"}
+TINT = {**dict(_TINT), "isomap_lds": "#f3e9f8", "kalman_raw": "#fff4d6"}
+QUAD = tuple(_QUAD) + ("gpfa_causal", "isomap_lds")
+QUAD_SET = set(QUAD) | {"pca_smooth", "dm_smooth", "lds_smooth", "isomap_lds_smooth",
+                        "kalman_raw", "kalman_pca", "kalman_dm", "kalman_isomap"}
 HOLLOW = ("gpfa", "isomap")                     # offline / baseline: open markers
 
 NORM_LAB = "Normalized error (error / chance)"
 GREY_PT = "#9a9893"
 SIM_ONLY = ("A7", "A10", "A11", "A12")
 CAUSAL_CAND = ["raw", "raw_smooth", "raw_lag", "pca", "pca_smooth", "dm", "dm_smooth",
-               "lds", "lds_smooth", "gpfa_causal"]
+               "lds", "lds_smooth", "kalman_raw", "kalman_dm", "kalman_isomap", "gpfa_causal"]
 GRID20_NOTE = "DM, Isomap, GPFA-c, GPFA-off: d <= 20 grid; PCA, LDS: d up to 80"
 REGION_COLS = ["#7b5ea7", "#b08a3e", "#3c8d93", "#a65a5a", "#6e6c66", "#9aa05a", "#c4c2bb"]
 
@@ -124,11 +139,37 @@ PRIMARY = [("lds", "raw_smooth", "Dynamics vs EMA"),
            ("pca_smooth", "raw_smooth", "PCA+EMA vs EMA"),
            ("dm_smooth", "pca_smooth", "DM+EMA vs PCA+EMA"),
            ("raw_smooth", "raw", "EMA alone")]
+# V2_PLAN §12 nonlinear–dynamic cell (four contrasts; Fig 3c).
+ISOMAP_LDS_CONTRASTS = [
+    ("isomap_lds", "isomap", "Iso+LDS vs Isomap"),
+    ("isomap_lds", "lds", "Iso+LDS vs LDS"),
+    ("isomap_lds_smooth", "raw_smooth", "Iso+LDS+EMA vs EMA"),
+    ("isomap_lds_smooth", "lds_smooth", "Iso+LDS+EMA vs LDS+EMA"),
+]
+# V2_PLAN §13 dynamic readout (+ completion contrasts for Fig 3c).
+KALMAN_CONTRASTS = [
+    ("kalman_raw", "raw_smooth", "Kalman vs EMA"),
+    ("lds", "kalman_raw", "LDS vs Kalman"),
+    ("kalman_raw", "raw_lag", "Kalman vs history"),
+    ("lds_smooth", "kalman_raw", "LDS+EMA vs Kalman"),
+    ("kalman_raw", "kalman_pca", "Kalman vs Kalman-PCA"),
+]
+KALMAN_DM_CONTRASTS = [
+    ("kalman_dm", "dm", "DM+Kalman vs DM"),
+    ("kalman_dm", "kalman_raw", "DM+Kalman vs Kalman"),
+    ("kalman_dm", "lds", "DM+Kalman vs LDS"),
+    ("kalman_dm", "dm_smooth", "DM+Kalman vs DM+EMA"),
+]
+KALMAN_ISO_CONTRASTS = [
+    ("kalman_isomap", "isomap", "Iso+Kalman vs Isomap"),
+    ("kalman_isomap", "kalman_raw", "Iso+Kalman vs Kalman"),
+    ("kalman_isomap", "lds", "Iso+Kalman vs LDS"),
+    ("kalman_isomap", "isomap_lds", "Iso+Kalman vs Iso+LDS"),
+]
 SECONDARY = [("lds", "pca", "Dynamic vs static"),
              ("dm", "pca", "Nonlinear vs linear"),
              ("raw_lag", "raw", "History alone"),
              ("lds", "raw_lag", "Dynamics beyond history")]
-
 
 # ===================================================================== data
 def load_real(here):
@@ -304,8 +345,9 @@ def _contrast(D, a, b, dec):
         if len(sub):
             return sub.groupby("seed").delta.mean()
     X = _wide(D, dec)
+    if a not in X.columns or b not in X.columns:
+        return pd.Series(dtype=float)
     return (X[a] - X[b]).dropna()
-
 
 def _verdict(v, tol=0.03):
     """Plain-language reading of a paired difference (first - second)."""
@@ -1038,33 +1080,86 @@ def fig3(D, out, **kw):
              framealpha=0.92, edgecolor="#e8e6e1", handletextpad=0.25, borderaxespad=0.2,
              borderpad=0.3)
 
-    # c -- planned contrasts (leave room on the right for k/N)
-    rows = PRIMARY + SECONDARY
+    # c -- planned contrasts; §12 Iso+LDS and/or §13 Kalman (+ extensions) when present
+    have_ild = any(
+        len(_contrast(D, a_, b_, "ridge")) for a_, b_, _ in ISOMAP_LDS_CONTRASTS
+    )
+    have_kal = any(
+        len(_contrast(D, a_, b_, "ridge")) for a_, b_, _ in KALMAN_CONTRASTS
+    )
+    have_kdm = any(
+        len(_contrast(D, a_, b_, "ridge")) for a_, b_, _ in KALMAN_DM_CONTRASTS
+    )
+    have_kiso = any(
+        len(_contrast(D, a_, b_, "ridge")) for a_, b_, _ in KALMAN_ISO_CONTRASTS
+    )
+    rows = []
+    notes = []
+    if have_ild:
+        rows += list(ISOMAP_LDS_CONTRASTS)
+        notes.append("§12")
+    if have_kal:
+        rows += list(KALMAN_CONTRASTS)
+        notes.append("§13")
+    if have_kdm:
+        rows += list(KALMAN_DM_CONTRASTS)
+        notes.append("DM+Kalman")
+    if have_kiso:
+        rows += list(KALMAN_ISO_CONTRASTS)
+        notes.append("Iso+Kalman")
+    if rows:
+        c_title = "Paired contrasts (animal level)"
+        c_note = " / ".join(notes)
+    else:
+        rows = PRIMARY + SECONDARY
+        c_title = "Planned paired contrasts (animal level)"
+        c_note = None
+    # Cap panel height: keep Iso+LDS four + Kalman primary five when crowded
+    if len(rows) > 12:
+        rows = (
+            list(ISOMAP_LDS_CONTRASTS)
+            + list(KALMAN_CONTRASTS)
+            + list(KALMAN_DM_CONTRASTS)
+            + list(KALMAN_ISO_CONTRASTS)
+        )
     n = len(rows)
     ax = fig.add_axes([0.78, 0.16, 0.14, 0.735])
-    head_fig(fig, 0.615, 0.955, "c", "Planned paired contrasts (animal level)")
+    head_fig(fig, 0.615, 0.955, "c", c_title)
     allv = []
     for a_, b_, _ in rows:
         for dec in ("ridge", "knn"):
             v = _contrast(D, a_, b_, dec)
-            if dec == "knn" and (a_.endswith("_smooth") or b_.endswith("_smooth")):
+            if dec == "knn" and (
+                a_.endswith("_smooth") or b_.endswith("_smooth")
+                or "kalman" in a_ or "kalman" in b_
+            ):
                 continue
             allv.extend(v.values.tolist())
     lo, hi = (min(allv + [0]) - 0.03, max(allv + [0]) + 0.03) if allv else (-0.2, 0.2)
-    _contrast_rows(ax, D, rows[:len(PRIMARY)], n - 1)
-    _contrast_rows(ax, D, rows[len(PRIMARY):], n - 1 - len(PRIMARY) - 0.6)
-    ypos = [n - 1 - i for i in range(len(PRIMARY))] + [n - 1 - len(PRIMARY) - 0.6 - i for i in range(len(SECONDARY))]
-    ax.set_yticks(ypos, [f"{lab}\n{SHORT[x]} - {SHORT[y]}" for x, y, lab in rows], fontsize=5.8)
+    if c_note is not None:
+        _contrast_rows(ax, D, rows, n - 1)
+        ypos = [n - 1 - i for i in range(n)]
+        ax.set_yticks(ypos, [f"{lab}\n{SHORT[x]} - {SHORT[y]}" for x, y, lab in rows], fontsize=5.5)
+        ax.set_ylim(ypos[-1] - 0.6, n - 0.4)
+        ax.text(lo, n - 0.55, c_note, fontsize=5.0, color=MUTED, va="bottom")
+    else:
+        _contrast_rows(ax, D, rows[:len(PRIMARY)], n - 1)
+        _contrast_rows(ax, D, rows[len(PRIMARY):], n - 1 - len(PRIMARY) - 0.6)
+        ypos = [n - 1 - i for i in range(len(PRIMARY))] + [
+            n - 1 - len(PRIMARY) - 0.6 - i for i in range(len(SECONDARY))
+        ]
+        ax.set_yticks(ypos, [f"{lab}\n{SHORT[x]} - {SHORT[y]}" for x, y, lab in rows], fontsize=5.8)
+        ax.set_ylim(ypos[-1] - 0.6, n - 0.4)
+        ysep = n - 1 - len(PRIMARY) + 0.1
+        ax.axhline(ysep, color=INK2, lw=0.5, ls=(0, (2, 2)))
+        ax.text(lo, ysep + 0.12, "primary (pre-registered)", fontsize=5.0, color=MUTED, va="bottom")
+        ax.text(lo, ysep - 0.12, "secondary (no EMA)", fontsize=5.0, color=MUTED, va="top")
     ax.tick_params(axis="y", length=0)
     ax.axvline(0, color=INK2, lw=0.6)
-    ax.set_xlim(lo, hi); ax.set_ylim(ypos[-1] - 0.6, n - 0.4)
+    ax.set_xlim(lo, hi)
     ax.spines["left"].set_visible(False)
     ax.set_xlabel(f"Paired difference ({'normalized error' if norm else 'cm'})\n<- first term lower error")
     ax.text(1.02, 1.0, f"k/{nA} < 0", transform=ax.transAxes, ha="left", va="bottom", fontsize=5.5, color=INK2)
-    ysep = n - 1 - len(PRIMARY) + 0.1
-    ax.axhline(ysep, color=INK2, lw=0.5, ls=(0, (2, 2)))
-    ax.text(lo, ysep + 0.12, "primary (pre-registered)", fontsize=5.0, color=MUTED, va="bottom")
-    ax.text(lo, ysep - 0.12, "secondary (no EMA)", fontsize=5.0, color=MUTED, va="top")
     hs = [Line2D([], [], marker="o", ls="", mfc=INK2, mec=INK2, ms=3.3, label="Ridge"),
           Line2D([], [], marker="o", ls="", mfc="white", mec=INK2, ms=3.3, label="kNN")]
     ax.legend(handles=hs, loc="upper left", ncol=1, handletextpad=0.1, borderaxespad=0.2)
@@ -1074,13 +1169,15 @@ def fig3(D, out, **kw):
           f"N = {nA} animals (mean over animals of per-animal session means); sign counts, no p-values. "
           f"EMA = causal moving average on Ridge outputs (Ridge-only). {GRID20_NOTE}.",
           fs=5.0)
+    kal_cm = (cs.get("kalman_raw") or {}).get("ridge_cm_mean")
+    kal_txt = f"; Kalman {kal_cm:.1f}" if kal_cm is not None else ""
     _note(fig, 0.02, 0.028,
           f"Mean cm: chance {cs['chance_cm_mean']:.1f}; Raw {cs['raw']['ridge_cm_mean']:.1f}; "
           f"Raw+EMA {cs['raw_smooth']['ridge_cm_mean']:.1f}; LDS {cs['lds']['ridge_cm_mean']:.1f}; "
-          f"LDS+EMA {cs['lds_smooth']['ridge_cm_mean']:.1f}; GPFA-c {cs['gpfa_causal']['ridge_cm_mean']:.1f} (Ridge).",
+          f"LDS+EMA {cs['lds_smooth']['ridge_cm_mean']:.1f}; GPFA-c {cs['gpfa_causal']['ridge_cm_mean']:.1f}"
+          f"{kal_txt} (Ridge).",
           fs=5.0)
     save(fig, out, "Fig3_quadrant_answer")
-
 
 # ================================================================= FIG 4
 def fig4(D, out, **kw):
@@ -1168,7 +1265,7 @@ def fig5(D, out, **kw):
     Xr, Xk = _wide(D, "ridge"), _wide(D, "knn")
     fig = plt.figure(figsize=(W_FULL, 76 * MM))
 
-    # a -- A9 latency (p50–p99 per step); Iso+LDS added 2026-11-04
+    # a -- A9 latency (p50–p99 per step); Iso+LDS full path = OOS + Kalman
     ax = fig.add_axes([0.07, 0.20, 0.27, 0.64])
     head_fig(fig, 0.0, 0.92, "a", "Per-step latency (p50–p99)")
     R = D.get("R")
@@ -1179,23 +1276,29 @@ def fig5(D, out, **kw):
         for j, rep in enumerate(lat_reps):
             d = R[R.rep == rep]
             y = len(lat_reps) - 1 - j
+            edge = EDGE.get(rep, INK2)
+            mfc = _mfc(rep) if rep in MRK else COL.get(rep, GREY_PT)
+            mk = MRK.get(rep, "o")
             for _, row in d.iterrows():
                 p50, p99 = float(row.p50_ms), float(row.p99_ms)
-                ax.plot([p50, p99], [y, y], color=EDGE[rep], lw=0.7)
-                ax.scatter([p50], [y], s=7, marker=MRK[rep], facecolor=_mfc(rep),
-                           edgecolor=EDGE[rep], lw=0.5, zorder=3)
-                ax.plot([p99], [y], marker="|", color=EDGE[rep], ms=3.5, mew=0.8)
+                ax.plot([p50, p99], [y, y], color=edge, lw=0.7)
+                ax.scatter([p50], [y], s=7, marker=mk, facecolor=mfc,
+                           edgecolor=edge, lw=0.5, zorder=3)
+                ax.plot([p99], [y], marker="|", color=edge, ms=3.5, mew=0.8)
         ax.axvline(budget, color=FAILC, lw=0.8)
         ax.text(budget * 0.92, len(lat_reps) - 0.35, f"{budget:.0f} ms", color=FAILC,
                 fontsize=5.6, ha="right", va="bottom")
         ax.set_xscale("log"); ax.minorticks_off()
-        ax.set_yticks(range(len(lat_reps)), [SHORT[r] for r in lat_reps][::-1])
+        ax.set_yticks(range(len(lat_reps)), [SHORT.get(r, r) for r in lat_reps][::-1])
         ax.tick_params(axis="y", length=0)
         ax.set_ylim(-0.6, len(lat_reps) - 0.1)
         ax.set_xlabel("Transform time (ms; dot = p50, tick = p99)")
+        if "isomap_lds" in lat_reps:
+            ax.text(0.02, -0.18,
+                    "Iso+LDS: full path = Isomap OOS (train geodesic + kNN + kernel) + Kalman",
+                    transform=ax.transAxes, fontsize=4.8, color=INK2, va="top")
     else:
         _empty_panel(ax, "latency (A9) pending\nIso+LDS cohort run")
-
     # b -- selected d (session level)
     ax = fig.add_axes([0.46, 0.20, 0.24, 0.64])
     head_fig(fig, 0.395, 0.92, "b", "Selected latent d")
@@ -1265,8 +1368,8 @@ def fig6(D, out, **kw):
     Xr, Xk = _wide(D, "ridge"), _wide(D, "knn")
     cs = cm_summary(D)
     norm = _is_norm(D)
-    fig = plt.figure(figsize=(W_FULL, 96 * MM))
-    ax = fig.add_axes([0, 0, 1, 1]); ax.set_xlim(0, 180); ax.set_ylim(0, 96); ax.axis("off")
+    fig = plt.figure(figsize=(W_FULL, 108 * MM))
+    ax = fig.add_axes([0, 0, 1, 1]); ax.set_xlim(0, 180); ax.set_ylim(0, 108); ax.axis("off")
 
     def ms(X, r):
         v = X[r].dropna()
@@ -1284,7 +1387,7 @@ def fig6(D, out, **kw):
             v = _contrast(D, ema, "raw_smooth", "ridge").values
             ax.text(x + 3, y + 2.6, f"{SHORT[ema]} - Raw+EMA {_sgn(v.mean())}  ({neg(v)}/{len(v)} lower)", fontsize=5.5, color=INK2)
 
-    X0, Y0 = 14, 18
+    X0, Y0 = 14, 24
     cell(X0, Y0 + 38, "pca", "PCA", "pca", "pca_smooth")
     cell(X0 + 54, Y0 + 38, "lds", "LDS", "lds", "lds_smooth")
     cell(X0, Y0, "dm", "Diffusion map (d <= 20)", "dm", "dm_smooth", vs_raw_ema=False)
@@ -1292,11 +1395,17 @@ def fig6(D, out, **kw):
     if have_ild:
         cell(X0 + 54, Y0, "isomap_lds", "Iso+LDS (d <= 20)", "isomap_lds", "isomap_lds_smooth",
              vs_raw_ema=False)
-        v_iso = _contrast(D, "isomap_lds", "isomap", "ridge").values
-        if len(v_iso):
-            ax.text(X0 + 54 + 3, Y0 + 2.6,
-                    f"Iso+LDS - Isomap {_sgn(v_iso.mean())}  ({neg(v_iso)}/{len(v_iso)} lower)",
-                    fontsize=5.5, color=INK2)
+        v_rs = _contrast(D, "isomap_lds_smooth", "raw_smooth", "ridge").values
+        v_ls = _contrast(D, "isomap_lds_smooth", "lds_smooth", "ridge").values
+        v_ld = _contrast(D, "isomap_lds", "lds", "ridge").values
+        # 0/6 line: animals where Iso+LDS beats each of LDS / raw_smooth / lds_smooth.
+        ks = [int((v < 0).sum()) for v in (v_ld, v_rs, v_ls) if len(v)]
+        ns = [len(v) for v in (v_ld, v_rs, v_ls) if len(v)]
+        k_beat = min(ks) if ks else 0
+        n_ani = max(ns) if ns else nA
+        ax.text(X0 + 54 + 3, Y0 + 2.6,
+                f"loses to LDS / Raw+EMA / LDS+EMA  ({k_beat}/{n_ani})",
+                fontsize=5.3, color=INK2)
     else:
         ax.add_patch(FancyBboxPatch((X0 + 54, Y0), cw, chh, boxstyle="round,pad=0,rounding_size=2",
                                     fc=TINT["isomap_lds"], ec=EDGE["isomap_lds"], lw=0.9, ls=(0, (3, 2))))
@@ -1304,8 +1413,8 @@ def fig6(D, out, **kw):
                 color=EDGE["isomap_lds"])
         ax.text(X0 + 54 + cw / 2, Y0 + 12, "cohort run pending", ha="center", fontsize=6.5, color=INK2,
                 fontstyle="italic")
-    ax.text(X0 + 20, 92.5, "STATIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
-    ax.text(X0 + 54 + 23, 92.5, "DYNAMIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
+    ax.text(X0 + 20, 104.5, "STATIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
+    ax.text(X0 + 54 + 23, 104.5, "DYNAMIC", ha="center", fontsize=7, color=INK2, fontweight="bold")
     ax.text(X0 - 5, Y0 + 54, "LINEAR", rotation=90, va="center", ha="center", fontsize=7, color=INK2, fontweight="bold")
     ax.text(X0 - 5, Y0 + 16, "NONLINEAR", rotation=90, va="center", ha="center", fontsize=7, color=INK2, fontweight="bold")
     dv = _contrast(D, "dm_smooth", "pca_smooth", "ridge").values
@@ -1315,9 +1424,11 @@ def fig6(D, out, **kw):
         ax.text(X0 + 23, Y0 + chh + 2.4, f"DM+EMA - PCA+EMA {_sgn(dv.mean())}, {neg(dv)}/{len(dv)} lower",
                 fontsize=5.8, va="center", color=INK2)
     # controls strip
-    ax.text(X0, 11.0, "Controls (Ridge)", fontsize=6.3, fontweight="bold", color=INK2)
-    ax.text(X0, 6.8, f"Raw {ms(Xr, 'raw')}    Raw+hist {ms(Xr, 'raw_lag')}    Raw+EMA {ms(Xr, 'raw_smooth')}    "
-            f"GPFA-c {ms(Xr, 'gpfa_causal')}    chance 1.00", fontsize=6, color=INK2)
+    ax.text(X0, 15.0, "Controls (Ridge)", fontsize=6.3, fontweight="bold", color=INK2)
+    have_kal = "kalman_raw" in Xr.columns and Xr["kalman_raw"].notna().any()
+    kal_bit = f"    Kalman {ms(Xr, 'kalman_raw')}" if have_kal else ""
+    ax.text(X0, 10.8, f"Raw {ms(Xr, 'raw')}    Raw+hist {ms(Xr, 'raw_lag')}    Raw+EMA {ms(Xr, 'raw_smooth')}    "
+            f"GPFA-c {ms(Xr, 'gpfa_causal')}{kal_bit}    chance 1.00", fontsize=5.8, color=INK2)
 
     # right-hand story, adapted from the planned contrasts (numbers computed here)
     c1 = _contrast(D, "raw_smooth", "raw", "ridge").values
@@ -1328,6 +1439,11 @@ def fig6(D, out, **kw):
     c6 = _contrast(D, "lds", "raw_smooth", "ridge").values
     c7 = _contrast(D, "isomap_lds", "isomap", "ridge").values
     c8 = _contrast(D, "isomap_lds", "lds", "ridge").values
+    c_kr = _contrast(D, "kalman_raw", "raw_smooth", "ridge").values
+    c_lk = _contrast(D, "lds", "kalman_raw", "ridge").values
+    c_kh = _contrast(D, "kalman_raw", "raw_lag", "ridge").values
+    c_kp = _contrast(D, "kalman_pca", "kalman_raw", "ridge").values
+    c_ks = _contrast(D, "kalman_raw", "lds_smooth", "ridge").values
     n1 = len(c1)
     heads = [
         ("1  Temporal integration helps." if c1.mean() < 0 else "1  Temporal integration does not help.",
@@ -1342,40 +1458,73 @@ def fig6(D, out, **kw):
          f"LDS+EMA - Raw+EMA {_sgn(c4.mean())} ({neg(c4)}/{len(c4)} lower); GPFA-c - Raw+EMA {_sgn(c5.mean())} "
          f"({neg(c5)}/{len(c5)} lower); LDS (no EMA) - Raw+EMA {_sgn(c6.mean())} ({neg(c6)}/{len(c6)} lower)."),
     ]
+    if len(c_lk):
+        if c_lk.mean() < -0.01 and neg(c_lk) >= (len(c_lk) + 1) // 2:
+            kal_head = (
+                "5  Unsmoothed LDS beats Kalman (pre-registered) → dynamics gain "
+                "lives in the latent state."
+            )
+        elif abs(c_lk.mean()) < 0.01:
+            kal_head = (
+                "5  Unsmoothed LDS ties Kalman (pre-registered) → dynamics axis "
+                "is temporal integration."
+            )
+        else:
+            kal_head = (
+                "5  Kalman beats unsmoothed LDS (pre-registered) → dynamics-axis "
+                "gain is temporal integration of the readout, not a richer latent."
+            )
+        heads.append((
+            kal_head,
+            f"Kalman−EMA {_sgn(c_kr.mean()) if len(c_kr) else 'n/a'} "
+            f"({neg(c_kr)}/{len(c_kr) if len(c_kr) else 0}); "
+            f"unsmoothed LDS−Kalman {_sgn(c_lk.mean())} ({neg(c_lk)}/{len(c_lk)}); "
+            f"Kalman−hist {_sgn(c_kh.mean()) if len(c_kh) else 'n/a'} "
+            f"({neg(c_kh)}/{len(c_kh) if len(c_kh) else 0}); "
+            f"PCA+Kalman−Kalman {_sgn(c_kp.mean()) if len(c_kp) else 'n/a'} "
+            f"({neg(c_kp)}/{len(c_kp) if len(c_kp) else 0}); "
+            f"Kalman−LDS+EMA (descriptive) {_sgn(c_ks.mean()) if len(c_ks) else 'n/a'} "
+            f"({neg(c_ks)}/{len(c_ks) if len(c_ks) else 0}).",
+        ))
+    c9 = _contrast(D, "isomap_lds_smooth", "raw_smooth", "ridge").values
+    c10 = _contrast(D, "isomap_lds_smooth", "lds_smooth", "ridge").values
+    n_iso = 6 if len(c_lk) else 5
     if len(c7) and len(c8):
         heads.append((
-            "5  Manifold+Kalman (Iso+LDS) "
-            + ("beats" if c7.mean() < 0 else ("ties" if abs(c7.mean()) <= 0.03 else "does not beat"))
-            + " static Isomap; vs LDS "
-            + ("lower" if c8.mean() < 0 else ("tied" if abs(c8.mean()) <= 0.03 else "higher"))
-            + " error. Nonlinear dynamics proper: not tested.",
-            f"Iso+LDS - Isomap {_sgn(c7.mean())} ({neg(c7)}/{len(c7)} lower); "
-            f"Iso+LDS - LDS {_sgn(c8.mean())} ({neg(c8)}/{len(c8)} lower).",
+            f"{n_iso}  Iso+LDS adds nothing over Isomap; loses to LDS / EMA. "
+            "Nonlinear dynamics proper untested.",
+            f"Iso+LDS−Isomap {_sgn(c7.mean())} ({neg(c7)}/{len(c7)}); "
+            f"vs LDS {_sgn(c8.mean())} ({neg(c8)}/{len(c8)}); "
+            f"smooth vs Raw+EMA {_sgn(c9.mean()) if len(c9) else 'n/a'} "
+            f"({neg(c9)}/{len(c9) if len(c9) else 0}); "
+            f"vs LDS+EMA {_sgn(c10.mean()) if len(c10) else 'n/a'} "
+            f"({neg(c10)}/{len(c10) if len(c10) else 0}). "
+            "Dynamics gain is specific to the linear population state.",
         ))
-    else:
+    elif not len(c_lk):
         heads.append((
             "5  Manifold+Kalman (Iso+LDS) cell filled; cohort numbers pending. "
             "Nonlinear dynamics proper: not tested.",
             "Contrasts Iso+LDS − Isomap and Iso+LDS − LDS after the Phase A run.",
         ))
     import textwrap
-    tx, y = 117, 91
-    ax.text(tx, y, "What does decoding need?", fontsize=9, fontweight="bold", va="top"); y -= 8
+    tx, y = 117, 103
+    ax.text(tx, y, "What does decoding need?", fontsize=9, fontweight="bold", va="top"); y -= 7
     for hd, body in heads:
-        for i, line in enumerate(textwrap.wrap(hd, 44)):
-            ax.text(tx, y, line, fontsize=6.8, fontweight="bold", va="top"); y -= 3.5
-        for line in textwrap.wrap(body, 52):
-            ax.text(tx + 2.5, y, line, fontsize=5.9, va="top", color=INK2); y -= 3.0
-        y -= 2.2
+        for i, line in enumerate(textwrap.wrap(hd, 46)):
+            ax.text(tx, y, line, fontsize=6.3, fontweight="bold", va="top"); y -= 3.1
+        for line in textwrap.wrap(body, 54):
+            ax.text(tx + 2.5, y, line, fontsize=5.4, va="top", color=INK2); y -= 2.65
+        y -= 1.5
     cmtxt = (f"Mean cm (mean over animals): chance {cs['chance_cm_mean']:.1f}; Raw {cs['raw']['ridge_cm_mean']:.1f}; "
              f"Raw+EMA {cs['raw_smooth']['ridge_cm_mean']:.1f}; PCA+EMA {cs['pca_smooth']['ridge_cm_mean']:.1f}; "
              f"DM+EMA {cs['dm_smooth']['ridge_cm_mean']:.1f}; LDS+EMA {cs['lds_smooth']['ridge_cm_mean']:.1f}; "
              f"GPFA-c {cs['gpfa_causal']['ridge_cm_mean']:.1f}.")
-    ax.text(tx, 21, "\n".join(textwrap.wrap(cmtxt, 62)), fontsize=5.3, color=INK2, va="top", linespacing=1.3)
-    ax.text(X0 - 8, 1.8, f"Normalized error = error / chance (chance = 1.0); mean +/- SD over {nA} animals (each the mean of 1-2 "
+    ax.text(tx, max(y - 1, 16), "\n".join(textwrap.wrap(cmtxt, 62)), fontsize=5.0, color=INK2, va="top", linespacing=1.2)
+    ax.text(X0 - 8, 2.2, f"Normalized error = error / chance (chance = 1.0); mean +/- SD over {nA} animals (each the mean of 1-2 "
             "sessions); k/N = animals with the stated sign; no p-values. Room A.\n"
             "EMA = causal moving average on Ridge predictions (Ridge only). PCA, LDS: d up to 80; DM, GPFA-c: d <= 20.",
-            fontsize=5.0, color=MUTED, va="center", linespacing=1.3)
+            fontsize=4.8, color=MUTED, va="center", linespacing=1.2)
     save(fig, out, "Fig6_answer")
 
 

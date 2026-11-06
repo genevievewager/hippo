@@ -318,13 +318,31 @@ def story(n):
         f"Ridge-selected d. Explanation deferred to the Report 1 revision.",
         BODY,
     ))
+    if n["contrasts"].get("isomap_lds - isomap"):
+        t7, _ = _c(n, "isomap_lds - isomap")
+        t8, _ = _c(n, "isomap_lds - lds")
+        t9, _ = _c(n, "isomap_lds_smooth - raw_smooth")
+        t10, _ = _c(n, "isomap_lds_smooth - lds_smooth")
+        P.append(Paragraph(
+            f"<b>6. Nonlinear–dynamic cell (Iso+LDS).</b> A Kalman filter on Isomap "
+            f"coordinates adds nothing over static Isomap "
+            f"(Δ {t7}) and the composite loses to LDS, raw_smooth and lds_smooth in "
+            f"0/{n['n_ani']} animals (≈ +0.09; Iso+LDS−LDS {t8}; smooth vs Raw+EMA "
+            f"{t9}; vs LDS+EMA {t10}). The dynamics gain is specific to the linear "
+            f"population state; the nonlinear-dynamic cell as tested (linear dynamics "
+            f"on a nonlinear manifold) is not an improvement. Nonlinear dynamics "
+            f"proper remains untested.",
+            BODY,
+        ))
 
     P.append(Paragraph("In one sentence", H2))
     P.append(Paragraph(
         "<i>On these recordings, causal temporal integration (EMA / LDS) is the useful axis; "
-        "static nonlinear geometry (DM) adds nothing at matched d; compressing below the "
-        "full population does not help Ridge; and kNN is slightly better than Ridge for "
-        "every method — a general gain, not the LDS-specific readout effect of Report 1.</i>",
+        "static nonlinear geometry (DM) adds nothing at matched d; a Kalman filter on Isomap "
+        "coordinates adds nothing over static Isomap and loses to LDS / EMA baselines; "
+        "compressing below the full population does not help Ridge; and kNN is slightly "
+        "better than Ridge for every method — a general gain, not the LDS-specific readout "
+        "effect of Report 1. Nonlinear dynamics proper remains untested.</i>",
         BODY,
     ))
 
@@ -395,16 +413,20 @@ def legends(n):
         f"<b>d</b>, Features are causal: time diagram of centred Cell_* (+125 ms look-ahead) vs "
         f"causal [t-250, t), plus a 5 s example-unit count trace. EMA is Ridge-only.",
     )
+    ild_iso = n["contrasts"].get("isomap_lds - isomap") or {}
+    ild_lds = n["contrasts"].get("isomap_lds - lds") or {}
     L["Fig3_quadrant_answer"] = (
         "Figure 3 | Quadrant answer (normalized error).",
         f"<b>a</b>, Ridge and <b>b</b>, kNN: per-animal normalized error per method (grey lines join "
         f"an animal; thick tick = animal mean). In <b>b</b>, filled markers = kNN at the "
         f"Ridge-selected d (primary); open diamonds = kNN at each method's kNN-best d from the "
         f"saved d sweep (descriptive, chosen on test; PCA/DM/LDS/Isomap/GPFA-off only). "
-        f"Raw+EMA as control; each quadrant method with its +EMA variant. <b>c</b>, Planned "
-        f"contrasts (Ridge filled, kNN open; still at Ridge-selected d) with k/{n['n_ani']}; "
-        f"primary list includes dm_smooth - pca_smooth = {_fmt_n(dm.get('mean', float('nan')))} "
-        f"({dm.get('k', '?')}/{dm.get('n', '?')}) at matched grid20. "
+        f"Raw+EMA as control; each quadrant method with its +EMA variant. <b>c</b>, §12 "
+        f"Iso+LDS four contrasts (Ridge filled, kNN open) with k/{n['n_ani']}: "
+        f"Iso+LDS−Isomap {_fmt_n(ild_iso.get('mean', float('nan')))} "
+        f"({ild_iso.get('k', '?')}/{ild_iso.get('n', '?')}); "
+        f"Iso+LDS−LDS {_fmt_n(ild_lds.get('mean', float('nan')))} "
+        f"({ild_lds.get('k', '?')}/{ild_lds.get('n', '?')}); plus smooth vs Raw+EMA / LDS+EMA. "
         f"Mean cm: raw {_fmt_cm(n['mean_cm'].get('raw', float('nan')))}, "
         f"raw+EMA {_fmt_cm(n['mean_cm'].get('raw_smooth', float('nan')))}, "
         f"chance {_fmt_cm(n['floor_mean'])}. {n['aggregation']} EMA Ridge-only.",
@@ -438,13 +460,10 @@ def legends(n):
     if np.isfinite(n["mean_kn"].get("lds", float("nan"))) and np.isfinite(n["mean_kn"].get("gpfa", float("nan"))):
         knn_lds_gpfa = n["mean_kn"]["lds"] - n["mean_kn"]["gpfa"]
     L["Fig5_deployability"] = (
-        "Figure 5 | Causality cost, selected d, and coverage.",
-        f"<b>a</b>, Cost of causality: offline GPFA, causal GPFA (Ridge only), and LDS. "
-        f"The clean comparison is Ridge LDS - GPFA-off = {_fmt_n(lds_minus_gpfa)} "
-        f"({n.get('lds_gpfa_k', '?')}/{n.get('lds_gpfa_n', n['n_ani'])} higher). LDS kNN is scored at the Ridge-selected d (often d = 80, "
-        f"where kNN error rises; see S1 and Fig. 3b open diamonds) while GPFA is on d &lt;= 20, "
-        f"so the kNN gap ({_fmt_n(knn_lds_gpfa)}) mixes causality with d choice; open diamonds "
-        f"on LDS = kNN-best d (descriptive, chosen on test). GPFA-c has no kNN run. "
+        "Figure 5 | Deployability: A9 latency, selected d, and coverage.",
+        f"<b>a</b>, Per-step latency (p50–p99). For Iso+LDS this is the <b>full path</b>: "
+        f"Isomap OOS (precomputed train geodesic + kNN + kernel projection) + Kalman "
+        f"update on the test block — not Kalman-on-cached-coords. Budget 50 ms. "
         f"<b>b</b>, Selected latent d per session (dot size = count); shaded band = extended "
         f"grid 40/80 (PCA, LDS). Plateau 40 to 80: PCA Delta="
         f"{_fmt_n(pca_plat) if pca_plat is not None else 'n/a'}, LDS Delta="
@@ -452,15 +471,18 @@ def legends(n):
         f"<b>c</b>, Ridge normalized error vs test-room coverage (fraction of in-polygon "
         f"10 cm bins visited by the test path); letters = animals. "
         f"{cov_bits}. Negative r: more room covered by the test path, lower error. "
-        f"N = {n['n_ani']}. Latency / learning-curve panels omitted (need realtime / refits).",
+        f"N = {n['n_ani']}.",
     )
+    ild_vs = n["contrasts"].get("isomap_lds - isomap") or {}
     L["Fig6_answer"] = (
         "Figure 6 | Answer cards.",
-        f"Normalized error (Ridge and kNN; +EMA where defined) with four-point summary. "
+        f"Normalized error (Ridge and kNN; +EMA where defined). Iso+LDS card: loses to "
+        f"LDS / Raw+EMA / LDS+EMA in 0/{n['n_ani']} animals (≈ +0.09); Iso+LDS − Isomap "
+        f"{_fmt_n(ild_vs.get('mean', float('nan')))} ({ild_vs.get('k', '?')}/{ild_vs.get('n', '?')}). "
         f"dm_smooth - pca_smooth at grid20 = {_fmt_n(dm.get('mean', float('nan')))} "
         f"({dm.get('k', '?')}/{dm.get('n', '?')}). "
         f"raw_smooth - raw = {_fmt_n(rs.get('mean', float('nan')))}. "
-        f"N = {n['n_ani']}. Offline GPFA reference-only.",
+        f"N = {n['n_ani']}. Offline GPFA reference-only. Nonlinear dynamics proper untested.",
     )
     L["Fig7_trajectories"] = (
         "Figure 7 | Example decoded trajectories.",

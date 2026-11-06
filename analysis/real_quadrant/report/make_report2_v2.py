@@ -17,9 +17,13 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-OUT = REPO / "outputs" / "real_quadrant" / "report2_v2"
+# Canonical ship path (also mirrored under outputs/ for older scripts).
+OUT = REPO / "reports" / "report2"
+OUT_MIRROR = REPO / "outputs" / "real_quadrant" / "report2_v2"
 M3V2 = REPO / "outputs" / "real_quadrant" / "m3_v2"
 ADDENDUM = OUT / "addendum"
+if not ADDENDUM.is_dir() and (OUT_MIRROR / "addendum").is_dir():
+    ADDENDUM = OUT_MIRROR / "addendum"
 
 
 def run(cmd: list[str], **kw) -> None:
@@ -61,6 +65,65 @@ def _anonimize_df(df, animal_codes, session_codes):
     return out
 
 
+def _plateau_from_d_sweep(data: Path) -> dict:
+    """Signed 40→80 plateau medians from tidy d-sweep (addendum may be gone)."""
+    import numpy as np
+    import pandas as pd
+
+    ds_p = data / "data_d_sweep.csv"
+    if not ds_p.is_file():
+        return {}
+    ds = pd.read_csv(ds_p)
+    if ds.empty or "ridge_norm" not in ds.columns:
+        return {}
+    idx = "session" if "session" in ds.columns else "seed"
+    out: dict = {
+        "rule": "signed improvement 40->80; stop if improvement < 0.01",
+        "source": "data_d_sweep",
+    }
+    sess_rows = []
+    for m in ("pca", "lds"):
+        sub = ds[(ds.method == m) & ds.d.isin([40, 80])]
+        if sub.empty:
+            continue
+        piv = sub.pivot_table(index=idx, columns="d", values="ridge_norm", aggfunc="mean")
+        if not ({40, 80} <= set(piv.columns)):
+            continue
+        both = piv.dropna(subset=[40, 80])
+        deltas = (both[80] - both[40]).astype(float)
+        med = float(np.median(deltas.values)) if len(deltas) else float("nan")
+        out[m] = {"improvement_40_to_80": med}
+        out[f"{m}_median_delta"] = med
+        out[f"{m}_median_abs_delta"] = float(np.median(np.abs(deltas.values))) if len(deltas) else float("nan")
+        for key, delta in deltas.items():
+            sess_rows.append({"session": key, "method": m, f"{m}_delta": float(delta), "delta": float(delta)})
+    if sess_rows:
+        wide = {}
+        for r in sess_rows:
+            wide.setdefault(r["session"], {"session": r["session"]})[f"{r['method']}_delta"] = r["delta"]
+        pd.DataFrame(wide.values()).to_csv(data / "data_plateau_session.csv", index=False)
+        plat_json = {
+            "pca_median_delta": out.get("pca_median_delta"),
+            "lds_median_delta": out.get("lds_median_delta"),
+            "pca_median_abs_delta": out.get("pca_median_abs_delta"),
+            "lds_median_abs_delta": out.get("lds_median_abs_delta"),
+            "capped_below_80": [],
+            "rule": out["rule"],
+            "source": "data_d_sweep",
+        }
+        (data / "data_plateau.json").write_text(json.dumps(plat_json, indent=2) + "\n")
+    return {
+        "pca": out.get("pca") or {},
+        "lds": out.get("lds") or {},
+        "pca_median_abs_delta": out.get("pca_median_abs_delta"),
+        "lds_median_abs_delta": out.get("lds_median_abs_delta"),
+        "n_capped_below_80": 0,
+        "capped_below_80": [],
+        "rule": out.get("rule"),
+        "source": out.get("source"),
+    }
+
+
 def _inject_v2_meta(data: Path, *, anon: bool = False) -> None:
     import pandas as pd
     meta_p = data / "data_meta.json"
@@ -81,6 +144,9 @@ def _inject_v2_meta(data: Path, *, anon: bool = False) -> None:
             "capped_below_80": capped,
             "rule": "signed improvement 40->80; stop if improvement < 0.01",
         }
+    else:
+        # Prior successful builds delete addendum/; rebuild plateau from tidy d-sweep.
+        plat = _plateau_from_d_sweep(data)
     meta["plateau"] = plat
     meta["report_version"] = "v2"
     meta["unit_set"] = "HF_only_LEC_MEC_PARA_SUB"
@@ -162,7 +228,11 @@ def main() -> None:
     a = ap.parse_args()
     t0 = time.time()
     a.out.mkdir(parents=True, exist_ok=True)
-    assert "report2_v2" in str(a.out.resolve()), "refuse non-v2 out"
+    out_r = a.out.resolve()
+    assert out_r == OUT.resolve(), (
+        f"refuse unexpected out dir {out_r}; only {OUT.resolve()} "
+        "(never the live hippo/reports/ tree)"
+    )
     paths = []
     if not a.anon_only:
         paths.append(build_one(anon=False, out_root=a.out))
