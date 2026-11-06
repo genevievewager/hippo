@@ -17,14 +17,28 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-# Build under the worktree; ship copies to the live hippo checkout the user opens.
+# Sole allowed PDF output: this worktree's reports/report2/ (never hippo/).
 OUT = REPO / "reports" / "report2"
 OUT_MIRROR = REPO / "outputs" / "real_quadrant" / "report2_v2"
-SHIP = Path("/home/gmwager/projects/hippo/reports/report2")
 M3V2 = REPO / "outputs" / "real_quadrant" / "m3_v2"
 ADDENDUM = OUT / "addendum"
 if not ADDENDUM.is_dir() and (OUT_MIRROR / "addendum").is_dir():
     ADDENDUM = OUT_MIRROR / "addendum"
+
+
+def allowed_out_dir() -> Path:
+    return (REPO / "reports" / "report2").resolve()
+
+
+def assert_out_dir_allowed(out: Path) -> Path:
+    """Refuse any output path outside hippo-r2v2/reports/report2/."""
+    out_r = Path(out).resolve()
+    allowed = allowed_out_dir()
+    if out_r != allowed:
+        raise SystemExit(
+            f"refuse out dir {out_r}; only allowed path is {allowed}"
+        )
+    return out_r
 
 
 def run(cmd: list[str], **kw) -> None:
@@ -242,12 +256,9 @@ def main() -> None:
                     help="Do not delete addendum/ even if audit passes")
     a = ap.parse_args()
     t0 = time.time()
+    out_r = assert_out_dir_allowed(a.out)
+    a.out = Path(out_r)
     a.out.mkdir(parents=True, exist_ok=True)
-    out_r = a.out.resolve()
-    assert out_r == OUT.resolve(), (
-        f"refuse unexpected out dir {out_r}; only {OUT.resolve()} "
-        "(build here, then ship to hippo/reports/report2)"
-    )
     paths = []
     if not a.anon_only:
         paths.append(build_one(anon=False, out_root=a.out))
@@ -268,12 +279,6 @@ def main() -> None:
         json.dumps({"hits": hits, "n": len(hits)}, indent=2) + "\n")
 
     # Decide whether to delete addendum
-    missing = []
-    for need in (
-        "Fig1B_hf_units", "Fig6b_decomposition", "story_v2_takeaways",
-    ):
-        # presence checked by build_story_v2 SUMMARY
-        pass
     summary_p = a.out / "BUILD_SUMMARY.json"
     summary = json.loads(summary_p.read_text()) if summary_p.is_file() else {}
     missing = list(summary.get("missing") or [])
@@ -285,18 +290,8 @@ def main() -> None:
     else:
         deleted = False
 
-    # Canonical open path for the user (live hippo checkout)
-    shipped = []
-    SHIP.mkdir(parents=True, exist_ok=True)
-    for p in paths:
-        dest = SHIP / Path(p).name
-        shutil.copy2(p, dest)
-        shipped.append(str(dest))
-        print(f"shipped {p} -> {dest}", flush=True)
-
     out = {
         "pdfs": [str(p) for p in paths],
-        "shipped": shipped,
         "anon_id_hits": hits,
         "missing": missing,
         "addendum_deleted": deleted,
