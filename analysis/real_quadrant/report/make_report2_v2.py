@@ -204,6 +204,9 @@ def build_one(*, anon: bool, out_root: Path) -> Path:
     ], cwd=str(REPO), env={**os.environ})
 
     claims = data / "number_claims.json"
+    # Claims only here; full audit (incl. PDF text) runs inside build_story_v2
+    # after the PDF exists, and fails the build if required pages / banned
+    # prose / conflicting quantities are found.
     run([
         sys.executable, "-m", "analysis.real_quadrant.report.number_audit",
         "--data", str(data), "--write-claims", str(claims),
@@ -215,6 +218,11 @@ def build_one(*, anon: bool, out_root: Path) -> Path:
         sys.executable, "-m", "analysis.real_quadrant.report.build_story_v2",
         "--data", str(data), "--figs", str(figs), "--out", str(pdf),
         *(["--anon"] if anon else []),
+    ], cwd=str(REPO))
+    # Re-audit with PDF path for the claims sidecar consumers
+    run([
+        sys.executable, "-m", "analysis.real_quadrant.report.number_audit",
+        "--data", str(data), "--pdf", str(pdf),
     ], cwd=str(REPO))
     return pdf
 

@@ -27,6 +27,11 @@ from agents.quadrant_n5.figures.build_story_real import (  # noqa: E402
     _c, _fmt_cm, _fmt_n, legends as legends_v1, numbers,
 )
 from agents.quadrant_n5.figures.figures_real import save
+from analysis.real_quadrant.report.page_manifest import (  # noqa: E402
+    REQUIRED_PAGES,
+    missing_required_pages,
+    required_page_names,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -238,8 +243,8 @@ def story_v2(n, P):
     mt = n["meta"]
     items = []
     items.append(Paragraph(
-        "Report 2 v2 (draft): hippocampal-formation units only — "
-        "every Report 2 conclusion holds on the HF-only unit set",
+        "Report 2 v2 (draft): full HF population — every Report 2 conclusion "
+        "holds on real HF-only recordings (LEC/MEC/PARA/SUB)",
         H1,
     ))
     cfg = (mt.get("config_sha256") or "")[:8]
@@ -395,20 +400,36 @@ def legends_v2(n, P):
         f"N = {n['n_ani']}.",
     )
     L["Fig1B_hf_units"] = (
-        "Figure 1B (lite) | HF units by region and removed non-HF.",
-        "Per-session HF counts by region; non-HF removed; session-level HF stab_frac; "
-        "containment frac/flag; swap vs v1. SI / split-half by region: NA in frozen Phase A "
-        "(session stab_frac shown). Example rate maps remain on Fig 1e (highest SI among "
-        "stable units).",
+        "Figure 1B | HF units by region and removed non-HF.",
+        "Per-session HF counts by region (LEC/MEC/PARA/SUB); non-HF removed shown hatched; "
+        "session-level HF stab_frac; containment frac/flag; swap vs v1. "
+        f"Primary cohort N = {n['n_ani']} animals / {n['n_sess']} sessions. "
+        "Example rate maps remain on Fig 1e (highest SI among stable units).",
     )
-    L["Fig6b_decomposition"] = (
-        "Figure 6b | v1 → v2 decomposition.",
-        f"Per-session all-units vs HF-only (ridge_norm; raw+EMA / LDS+EMA) and cohort-level "
-        f"v2 vs v1-cohort-HF. Unit-set Δ raw+EMA = {P.get('unit_ema', float('nan')):+.4f}; "
-        f"LDS+EMA = {P.get('unit_lds', float('nan')):+.4f}. "
-        f"Cohort swap Δ raw+EMA = {P.get('cohort_ema', float('nan')):+.4f}; "
-        f"LDS+EMA = {P.get('cohort_lds', float('nan')):+.4f}. "
-        f"Headline also shows sensitivity and bridge_hf rows.",
+    # Fig 6 caption notes the v1→v2 decomposition panel (no separate Fig6b page).
+    if "Fig6_answer" in L:
+        t6, b6 = L["Fig6_answer"]
+        L["Fig6_answer"] = (
+            t6,
+            b6
+            + f" Decomposition panel: unit-set Δ raw+EMA = "
+            f"{P.get('unit_ema', float('nan')):+.4f}; cohort swap Δ raw+EMA = "
+            f"{P.get('cohort_ema', float('nan')):+.4f}. "
+            f"N = {n['n_ani']}.",
+        )
+    L["Fig8_behaviours"] = (
+        "Figure 8 | Secondary behaviours (Phase B, HF-only primary cohort).",
+        f"<b>a</b>, Cohort behaviour distributions. <b>b</b>, Every method × target at "
+        f"1 = chance (per-animal dots, animal means; Kalman column where applicable). "
+        f"<b>c</b>, Direct vs learned derived per animal (analytic greyed). "
+        f"<b>d</b>, HD polar error. <b>e</b>, Confusions. <b>f</b>, Selected EMA τ. "
+        f"<b>g</b>, Example traces (one row per behaviour). N = {n['n_ani']}.",
+    )
+    L["FigS5_behaviours"] = (
+        "Figure S5 | Behaviour supplement (Phase B).",
+        f"Per-target contrasts with sign counts; per-target d-sweeps; categorical nulls; "
+        f"class balance/merges; speed rows (250 ms / 1 s / V); Kalman × latent rows at "
+        f"Kalman inner-CV d. N = {n['n_ani']}.",
     )
     L["FigS4_failure_modes"] = (
         "Figure S4 | Failure modes and spatial error maps.",
@@ -481,7 +502,7 @@ def render_extra_figs(data_dir: str, figs_dir: str, anon: bool, missing: list) -
         ax.set_xticks(x)
         ax.set_xticklabels(sessions, rotation=55, ha="right", fontsize=6.5)
         ax.set_ylabel("Units")
-        ax.set_title("Fig 1B (lite) | HF units by region + removed non-HF", loc="left", fontsize=11)
+        ax.set_title("Fig 1B | HF units by region + removed non-HF", loc="left", fontsize=11)
         ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=7, frameon=False)
         # Right text: stab + containment + SI note
         ax2 = fig.add_axes([0.78, 0.18, 0.20, 0.72])
@@ -585,14 +606,19 @@ def _methods_page(P):
             f"({', '.join(f'{v:.3f}' for v in (P.get('cont') or [])) or 'none'}; decoded, flagged). "
             f"{P.get('a13_fail_n', '?')}/{P.get('a13_obs_t', '?')} decoder cells at chance (kept). "
             f"d unit-limited ({P.get('n_capped', '?')} sessions capped below d=80). "
-            "Two animals contribute one session each. Behaviours and cell-type figure not yet "
-            "included.",
+            "Two animals contribute one session each. "
+            "A Kalman decoder observed through too few dimensions (d = 2) can diverge "
+            "beyond the arena — require minimum-d / observability check and clamp to the "
+            "arena polygon. Nonlinear dynamics proper remains untested.",
             BODY,
         ),
-        Paragraph("Next steps", H2),
+        Paragraph("Appendix conventions", H2),
         Paragraph(
-            "Phase B behaviours (code ready, ~3 h). Fig 1B cell types. Fig 8. "
-            "Full figure set. Report 1 mirror.",
+            "Captions sit directly under each figure. All cohort summaries are the mean "
+            "over animals of each animal's per-session median. Normalized error = median "
+            "Euclidean error / chance floor (train-mean position). Contrasts report "
+            "animal-level sign counts, no p-values. Anonymised PDFs replace session and "
+            "animal IDs with codes from data_meta.json.",
             BODY,
         ),
     ]
@@ -649,36 +675,63 @@ def _divider(title):
     return PdfReader(buf).pages[0]
 
 
-def _add_fig_page(writer, figs_dir, name, L):
-    fig_path = None
+def _load_fig_page(figs_dir, name):
+    """Return (page, width, height) or None."""
     for ext in (".pdf", ".png"):
         p = os.path.join(figs_dir, name + ext)
-        if os.path.isfile(p):
-            fig_path = p
-            break
-    if fig_path is None:
+        if not os.path.isfile(p):
+            continue
+        if ext == ".pdf":
+            fig = PdfReader(p).pages[0]
+            return fig, float(fig.mediabox.width), float(fig.mediabox.height)
+        # PNG-only is treated as absent for the required-pages audit
+        # (build prefers the PDF sibling). Keep a tiny stand-in only for
+        # non-required diagnostics — callers should prefer PDF.
+        return None
+    return None
+
+
+def _add_fig_page(writer, figs_dir, name, L):
+    loaded = _load_fig_page(figs_dir, name)
+    if loaded is None:
         return False
-    if fig_path.endswith(".pdf"):
-        fig = PdfReader(fig_path).pages[0]
-        fw, fh = float(fig.mediabox.width), float(fig.mediabox.height)
-    else:
-        # raster fallback via placeholder text page
-        buf = io.BytesIO()
-        c = canvas.Canvas(buf, pagesize=A4)
-        c.setFont(FONT, 10)
-        c.drawString(M, H / 2, f"(PNG-only figure {name}; see figures dir)")
-        c.save()
-        buf.seek(0)
-        fig = PdfReader(buf).pages[0]
-        fw, fh = W, H * 0.5
+    fig, fw, fh = loaded
+
+    # Fig 6: stack the v1→v2 decomposition panel under the answer card.
+    decomp = None
+    if name == "Fig6_answer":
+        decomp = _load_fig_page(figs_dir, "Fig6b_decomposition")
 
     title, body = L.get(name, (name, ""))
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
-    s = min((W - 2 * M) / fw, 1.0 * (H * 0.58) / fh)
-    fig_bottom = H - M - fh * s - 2 * mm
-    frame = Frame(M, M, W - 2 * M, fig_bottom - M - 7 * mm, showBoundary=0,
-                  leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+    if decomp is None:
+        s = min((W - 2 * M) / fw, 1.0 * (H * 0.58) / fh)
+        fig_bottom = H - M - fh * s - 2 * mm
+        frame = Frame(M, M, W - 2 * M, fig_bottom - M - 7 * mm, showBoundary=0,
+                      leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+        frame.addFromList([Paragraph(title, H2), Paragraph(body, LEG)], c)
+        c.setFont(FONT, 6.5)
+        c.setFillColor(colors.HexColor("#8f8d87"))
+        c.drawRightString(W - M, 8 * mm, "Report 2 v2 · HF-only · internal draft")
+        c.save()
+        buf.seek(0)
+        page = PdfReader(buf).pages[0]
+        page.merge_transformed_page(
+            fig, Transformation().scale(s).translate((W - fw * s) / 2, fig_bottom),
+        )
+        writer.add_page(page)
+        return True
+
+    dfig, dw, dh = decomp
+    # Main card ~52% of page height; decomp strip ~22%; caption below.
+    s_main = min((W - 2 * M) / fw, (H * 0.48) / fh)
+    s_dec = min((W - 2 * M) / dw, (H * 0.22) / dh)
+    main_bottom = H - M - fh * s_main - 2 * mm
+    dec_bottom = main_bottom - dh * s_dec - 3 * mm
+    frame = Frame(M, M, W - 2 * M, max(20 * mm, dec_bottom - M - 5 * mm),
+                  showBoundary=0, leftPadding=0, rightPadding=0,
+                  topPadding=0, bottomPadding=0)
     frame.addFromList([Paragraph(title, H2), Paragraph(body, LEG)], c)
     c.setFont(FONT, 6.5)
     c.setFillColor(colors.HexColor("#8f8d87"))
@@ -687,7 +740,10 @@ def _add_fig_page(writer, figs_dir, name, L):
     buf.seek(0)
     page = PdfReader(buf).pages[0]
     page.merge_transformed_page(
-        fig, Transformation().scale(s).translate((W - fw * s) / 2, fig_bottom),
+        fig, Transformation().scale(s_main).translate((W - fw * s_main) / 2, main_bottom),
+    )
+    page.merge_transformed_page(
+        dfig, Transformation().scale(s_dec).translate((W - dw * s_dec) / 2, dec_bottom),
     )
     writer.add_page(page)
     return True
@@ -702,10 +758,8 @@ def build(figs_dir: str, out_pdf: str, data_dir: str, *, anon: bool = False) -> 
     P = _prose(extra, n)
     missing = []
 
-    # ensure extras rendered
+    # ensure extras rendered (Fig1B; Fig6 decomp folded into Fig6 page, not separate)
     render_extra_figs(data_dir, figs_dir, anon, missing)
-    if not P.get("ema_k"):
-        missing.append("story_v2_takeaways:missing_addendum_contrasts")
 
     L = legends_v2(n, P)
     writer = PdfWriter()
@@ -724,47 +778,38 @@ def build(figs_dir: str, out_pdf: str, data_dir: str, *, anon: bool = False) -> 
     for p in PdfReader(buf).pages:
         writer.add_page(p)
 
-    # ≤16-page set: Story, Fig1(+units), Fig2 (A13 in-panel), Figs3–7,
-    # S1–S4, appendix. No full-page section dividers / A13 supplement.
-    main = [
-        "Fig1_design", "Fig1B_hf_units", "Fig2_validity",
-        "Fig3_quadrant_answer", "Fig4_mechanism", "Fig5_deployability",
-        "Fig6_answer", "Fig6b_decomposition", "Fig7_trajectories",
-    ]
-    supp = [
-        "FigS1_latent_d", "FigS2_a13_full",
-        "FigS3_trajectories_ridge",
-        "FigS4_failure_modes",
-    ]
-    for name in main:
-        ok = _add_fig_page(writer, figs_dir, name, L)
+    # Required ≤16-page set (page_manifest.REQUIRED_PAGES). Fig6b decomp is
+    # a panel on Fig 6 (not its own page). Fig 8 + S5 come from Phase B tidy.
+    fig_stems = [stem for _name, stem in REQUIRED_PAGES if stem is not None]
+    for stem in fig_stems:
+        ok = _add_fig_page(writer, figs_dir, stem, L)
         if not ok:
-            missing.append(name)
-    for name in supp:
-        ok = _add_fig_page(writer, figs_dir, name, L)
-        if not ok:
-            missing.append(name)
+            # name the display page, not only the stem
+            page_name = next(n for n, s in REQUIRED_PAGES if s == stem)
+            missing.append(f"{page_name}: absent ({stem})")
     writer.add_page(_methods_page(P))
 
     Path(out_pdf).parent.mkdir(parents=True, exist_ok=True)
     with open(out_pdf, "wb") as f:
         writer.write(f)
 
-    # presence checklist for addendum items
-    required = [
-        "story_v2_takeaways", "Fig1B_hf_units", "Fig6b_decomposition",
-        "Fig1_design", "Fig2_validity", "Fig3_quadrant_answer", "FigS1_latent_d",
-    ]
-    present_missing = [m for m in missing if any(r in m for r in required)]
-    # also check files
-    for r in ("Fig1B_hf_units", "Fig6b_decomposition"):
-        if not any(os.path.isfile(os.path.join(figs_dir, r + e)) for e in (".pdf", ".png")):
-            present_missing.append(r)
+    # Required-pages manifest: fail naming the page if absent or placeholder.
+    present_missing = list(missing)
+    for fail in missing_required_pages(figs_dir):
+        if fail not in present_missing:
+            present_missing.append(fail)
+    if not P.get("ema_k"):
+        if "story_v2_takeaways:missing_addendum_contrasts" not in present_missing:
+            present_missing.append("story_v2_takeaways:missing_addendum_contrasts")
+
+    n_pages = len(writer.pages)
+    if n_pages > 16:
+        present_missing.append(f"page_count:{n_pages}>16")
 
     audit_ok = True
     try:
         from analysis.real_quadrant.report.number_audit import audit
-        fails = audit(Path(data_dir))
+        fails = audit(Path(data_dir), pdf=Path(out_pdf))
         audit_ok = len(fails) == 0
         if fails:
             present_missing.append("number_audit:" + ";".join(fails))
@@ -772,9 +817,15 @@ def build(figs_dir: str, out_pdf: str, data_dir: str, *, anon: bool = False) -> 
         audit_ok = False
         present_missing.append(f"number_audit_exc:{exc}")
 
+    if present_missing:
+        raise SystemExit(
+            "REQUIRED PAGES / AUDIT FAILED:\n  - " + "\n  - ".join(present_missing)
+        )
+
     summary = {
         "out_pdf": out_pdf,
-        "n_pages": len(writer.pages),
+        "n_pages": n_pages,
+        "page_set": required_page_names(),
         "missing": present_missing,
         "audit_ok": audit_ok,
         "prose": {k: P.get(k) for k in (
