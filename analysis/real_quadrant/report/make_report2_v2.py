@@ -17,9 +17,10 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-# Canonical ship path (also mirrored under outputs/ for older scripts).
+# Build under the worktree; ship copies to the live hippo checkout the user opens.
 OUT = REPO / "reports" / "report2"
 OUT_MIRROR = REPO / "outputs" / "real_quadrant" / "report2_v2"
+SHIP = Path("/home/gmwager/projects/hippo/reports/report2")
 M3V2 = REPO / "outputs" / "real_quadrant" / "m3_v2"
 ADDENDUM = OUT / "addendum"
 if not ADDENDUM.is_dir() and (OUT_MIRROR / "addendum").is_dir():
@@ -231,7 +232,7 @@ def main() -> None:
     out_r = a.out.resolve()
     assert out_r == OUT.resolve(), (
         f"refuse unexpected out dir {out_r}; only {OUT.resolve()} "
-        "(never the live hippo/reports/ tree)"
+        "(build here, then ship to hippo/reports/report2)"
     )
     paths = []
     if not a.anon_only:
@@ -270,8 +271,18 @@ def main() -> None:
     else:
         deleted = False
 
+    # Canonical open path for the user (live hippo checkout)
+    shipped = []
+    SHIP.mkdir(parents=True, exist_ok=True)
+    for p in paths:
+        dest = SHIP / Path(p).name
+        shutil.copy2(p, dest)
+        shipped.append(str(dest))
+        print(f"shipped {p} -> {dest}", flush=True)
+
     out = {
         "pdfs": [str(p) for p in paths],
+        "shipped": shipped,
         "anon_id_hits": hits,
         "missing": missing,
         "addendum_deleted": deleted,
