@@ -74,11 +74,22 @@ def _col(rep: str) -> str:
 
 
 def _short(rep: str) -> str:
-    return SHORT.get(rep) or {
-        "kalman_raw": "Kalman",
-        "kalman_pca": "PCA+Kal",
-        "isomap_lds": "Iso+LDS",
-    }.get(rep, rep)
+    return {
+        "raw": "Raw",
+        "raw_lag": "+hist",
+        "raw_smooth": "+EMA",
+        "pca": "PCA",
+        "dm": "DM",
+        "lds": "LDS",
+        "isomap": "Iso",
+        "isomap_lds": "IsoLDS",
+        "gpfa": "GPFA",
+        "gpfa_causal": "GPFA-c",
+        "kalman_raw": "Kal",
+        "kalman_pca": "PKal",
+        "kalman_dm": "DMKal",
+        "kalman_isomap": "IsoKal",
+    }.get(rep, SHORT.get(rep, rep))
 
 
 def _load_errors() -> pd.DataFrame:
@@ -326,69 +337,100 @@ def _plot_example_traces_dense(ax_host, panel_nums: dict) -> None:
             a.plot(t, pred[sl], color="#2a78d6", lw=0.6, alpha=0.85, label="raw")
         if len(sm) >= t0 + n:
             a.plot(t, sm[sl], color="#eb6834", lw=0.7, label="EMA")
-        a.set_ylabel(lab, fontsize=5.5)
+        a.set_ylabel(lab, fontsize=5.5, labelpad=6)
         a.tick_params(labelsize=5)
         if i == 0:
-            a.legend(loc="upper right", fontsize=4.8, ncol=3)
+            # Legend above the host band (figure coords), not over the trace.
+            handles, labels = a.get_legend_handles_labels()
+            ax_host.figure.legend(
+                handles, labels,
+                loc="lower right", bbox_to_anchor=(bb.x0 + bb.width, bb.y0 + bb.height + 0.012),
+                fontsize=4.6, ncol=3, frameon=False, handlelength=1.2,
+                columnspacing=0.8, borderaxespad=0.0,
+            )
         if i < n_r - 1:
             a.set_xticklabels([])
         else:
-            a.set_xlabel("time (s)", fontsize=5.5)
+            a.set_xlabel("time (s)", fontsize=5.5, labelpad=1)
     ax_host.axis("off")
 
 
+def _panel_head(fig, x, y, letter: str, title: str) -> None:
+    """Figure-level panel letter+title (never inside axes; never clipped)."""
+    fig.text(x, y, letter, fontsize=9, fontweight="bold", va="bottom", ha="left")
+    fig.text(x + 0.018, y + 0.001, title, fontsize=6.5, fontweight="bold",
+             va="bottom", ha="left")
+
+
 def fig8(out: Path, *, anon: bool = False) -> dict:
-    """Dense one-page Fig8 from Phase B tidy (v2 primary cohort)."""
+    """Dense one-page Fig8 from Phase B tidy (v2 primary cohort).
+
+    Layout rule: panel heads sit in reserved bands above each row; legends
+    sit outside axes; vertical gutters keep x-labels from colliding with the
+    row below.
+    """
     apply_rc()
     err = _load_errors()
-    amap = _animal_map(err)
     sessions = _v2_sessions(err)
     am = _animal_mean_norms(err)
     nums: dict = {}
 
-    fig = plt.figure(figsize=(W_FULL, W_FULL * 1.25))
-    # Layout: a top-left; b wide; c; d; e; f; g bottom
-    ax_as = fig.add_axes([0.06, 0.78, 0.18, 0.14])
-    ax_ah = fig.add_axes([0.28, 0.78, 0.18, 0.14])
-    ax_ad = fig.add_axes([0.50, 0.78, 0.18, 0.14])
-    ax_b = fig.add_axes([0.06, 0.48, 0.55, 0.26])
-    ax_c = fig.add_axes([0.68, 0.48, 0.28, 0.26])
-    ax_d = fig.add_axes([0.06, 0.28, 0.18, 0.16], projection="polar")
-    ax_e1 = fig.add_axes([0.28, 0.28, 0.16, 0.16])
-    ax_e2 = fig.add_axes([0.48, 0.28, 0.16, 0.16])
-    ax_f = fig.add_axes([0.70, 0.28, 0.26, 0.16])
-    ax_g = fig.add_axes([0.06, 0.04, 0.90, 0.20])
+    # Taller page + reserved head bands so labels never sit on data.
+    fig = plt.figure(figsize=(W_FULL, W_FULL * 1.45))
+
+    # Reserved head / legend bands sit above each row so text never enters axes.
+    # Row a: head 0.955; axes 0.84–0.94
+    ax_as = fig.add_axes([0.07, 0.84, 0.20, 0.10])
+    ax_ah = fig.add_axes([0.32, 0.84, 0.20, 0.10])
+    ax_ad = fig.add_axes([0.57, 0.84, 0.20, 0.10])
+    # Row b/c: head 0.80; two-row method legend ~0.74–0.785; axes 0.52–0.73
+    ax_b = fig.add_axes([0.12, 0.52, 0.46, 0.20])
+    ax_c = fig.add_axes([0.70, 0.52, 0.26, 0.20])
+    # Row d/e/f: head 0.48; axes 0.30–0.44
+    ax_d = fig.add_axes([0.08, 0.30, 0.18, 0.13], projection="polar")
+    ax_e1 = fig.add_axes([0.32, 0.31, 0.15, 0.12])
+    ax_e2 = fig.add_axes([0.52, 0.31, 0.15, 0.12])
+    ax_f = fig.add_axes([0.76, 0.31, 0.20, 0.12])
+    # Row g: head 0.25; axes 0.04–0.22
+    ax_g = fig.add_axes([0.10, 0.04, 0.86, 0.18])
+
+    _panel_head(fig, 0.02, 0.955, "a", "Behaviour distributions (cohort)")
+    _panel_head(fig, 0.02, 0.795, "b", "Every method × target (per-animal · diamond = mean)")
+    _panel_head(fig, 0.68, 0.795, "c", "Direct vs learned derived")
+    _panel_head(fig, 0.02, 0.475, "d", "HD polar error")
+    _panel_head(fig, 0.30, 0.475, "e", "Confusions (row-norm; animal-mean raw+EMA)")
+    _panel_head(fig, 0.74, 0.475, "f", "Selected EMA τ")
+    _panel_head(fig, 0.02, 0.245, "g", "Example traces (one row / behaviour)")
 
     # --- a: behaviour distributions ---
     speeds, dists, hd_all, _ = _cohort_behaviour_arrays(sessions)
     if len(speeds):
         ax_as.hist(speeds, bins=40, color="#52514e", density=True)
-    ax_as.set_xlabel("cm/s")
-    head(ax_as, "a", "Behaviour distributions (cohort)")
-    ax_as.set_title("Speed", fontsize=6)
+    ax_as.set_title("Speed", fontsize=6, pad=2)
+    ax_as.set_xlabel("cm/s", fontsize=5.5, labelpad=1)
+    ax_as.tick_params(labelsize=5)
     if len(hd_all):
         bins = np.linspace(-np.pi, np.pi, 37)
         counts, _ = np.histogram(hd_all, bins=bins)
         centers = 0.5 * (bins[:-1] + bins[1:])
         ax_ah.bar(centers, counts / max(counts.sum(), 1), width=np.diff(bins)[0] * 0.9,
                   color="#2a78d6")
-    ax_ah.set_title("HD", fontsize=6)
-    ax_ah.set_xlabel("rad")
+    ax_ah.set_title("HD", fontsize=6, pad=2)
+    ax_ah.set_xlabel("rad", fontsize=5.5, labelpad=1)
+    ax_ah.tick_params(labelsize=5)
     if len(dists):
         ax_ad.hist(dists, bins=40, color="#1baf7a", density=True)
-    ax_ad.set_title("Wall dist.", fontsize=6)
-    ax_ad.set_xlabel("cm")
+    ax_ad.set_title("Wall dist.", fontsize=6, pad=2)
+    ax_ad.set_xlabel("cm", fontsize=5.5, labelpad=1)
+    ax_ad.tick_params(labelsize=5)
 
     # --- b: every method × every target (1 = chance), + Kalman on position ---
-    # Build method list present in tidy + kalman for position row
     pos_kal = _kalman_position_norms(sessions)
-    # Merge session→animal for kalman
     sess_ani = (
         err[err.form == "v2"][["session", "animal"]].drop_duplicates().set_index("session")["animal"]
     )
     targets_b = ["position"] + TARGET_ORDER
     methods_b = [m for m in METHOD_ORDER if m in set(am.rep) or m.startswith("kalman")]
-    # ensure kalman columns appear
     for m in ("kalman_raw", "kalman_pca"):
         if m not in methods_b:
             methods_b.append(m)
@@ -398,8 +440,8 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
         y = len(targets_b) - 1 - ti
         yticks.append(y)
         ylabels.append(TARGET_LABEL.get(target, target))
-        for mi, method in enumerate(methods_b):
-            xs, ys = [], []
+        for method in methods_b:
+            xs = []
             if target == "position":
                 if method in ("kalman_raw", "kalman_pca") and not pos_kal.empty:
                     sub = pos_kal[pos_kal.rep == method].copy()
@@ -408,7 +450,6 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
                     sub["animal"] = sub.session.map(sess_ani)
                     by = sub.groupby("animal")["norm"].mean()
                 else:
-                    # position from Phase A tidy if available
                     pos_p = REPO / "reports" / "report2" / "data_named" / "data_errors_session.csv"
                     if not pos_p.is_file():
                         continue
@@ -416,7 +457,6 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
                     col = "ridge_norm" if "ridge_norm" in pe.columns else "norm"
                     if "decoder" in pe.columns:
                         pe = pe[pe.decoder == "ridge"]
-                    # Restrict to primary v2 sessions
                     pe = pe[pe.session.isin(sessions)]
                     if method not in set(pe.rep):
                         continue
@@ -426,7 +466,7 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
                     by = sub.groupby("animal")[col].mean()
             else:
                 if method.startswith("kalman"):
-                    continue  # Kalman is position-only
+                    continue
                 sub = am[(am.target == target) & (am.rep == method)]
                 if sub.empty:
                     continue
@@ -447,23 +487,26 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
                 )
     ax_b.axvline(1.0, color="#c83a39", ls="--", lw=0.7)
     ax_b.set_yticks(yticks)
-    ax_b.set_yticklabels(ylabels)
-    ax_b.set_xlabel("Normalized error (1 = chance)")
+    ax_b.set_yticklabels(ylabels, fontsize=5.5)
+    ax_b.set_xlabel("Normalized error (1 = chance)", fontsize=5.5, labelpad=2)
     ax_b.set_xlim(0, max(2.2, ax_b.get_xlim()[1]))
     ax_b.invert_yaxis()
-    head(ax_b, "b", "Every method × target (per-animal · diamond = mean)")
+    ax_b.tick_params(labelsize=5)
     handles, labels = ax_b.get_legend_handles_labels()
     if handles:
-        # unique labels
-        seen = set()
-        H, L = [], []
+        seen, H, L = set(), [], []
         for h, lab in zip(handles, labels):
             if lab in seen:
                 continue
             seen.add(lab)
             H.append(h)
             L.append(lab)
-        ax_b.legend(H, L, loc="upper right", fontsize=4.6, ncol=2, frameon=False)
+        # Single-row legend across the figure width ABOVE panel b (never on data).
+        fig.legend(
+            H, L, loc="lower left", bbox_to_anchor=(0.10, 0.745),
+            fontsize=4.0, ncol=max(len(H), 1), frameon=False, handletextpad=0.2,
+            columnspacing=0.95, borderaxespad=0.0, handlelength=0.9, markerscale=0.85,
+        )
 
     # --- c: direct vs learned derived (analytic greyed) ---
     der = pd.read_csv(PB_DATA / "data_derived.csv")
@@ -496,12 +539,30 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
                 nums[f"derived_{tgt}_n"] = int(len(by))
     lim = max(ax_c.get_xlim()[1], ax_c.get_ylim()[1], 1.2)
     ax_c.plot([0, lim], [0, lim], color="#c4c2bb", lw=0.6)
-    ax_c.set_xlabel("Direct NE")
-    ax_c.set_ylabel("Derived NE")
+    ax_c.set_xlabel("Direct NE", fontsize=5.5, labelpad=2)
+    ax_c.set_ylabel("Derived NE", fontsize=5.5, labelpad=3)
     ax_c.set_xlim(0, lim)
     ax_c.set_ylim(0, lim)
-    head(ax_c, "c", "Direct vs learned derived (analytic greyed)")
-    ax_c.legend(loc="upper left", fontsize=4.8, frameon=False)
+    ax_c.tick_params(labelsize=5)
+    # Legend in reserved band above panel c (under the panel head).
+    handles_c, labels_c = ax_c.get_legend_handles_labels()
+    if handles_c:
+        seen_c, Hc, Lc = set(), [], []
+        for h, lab in zip(handles_c, labels_c):
+            if lab in seen_c:
+                continue
+            seen_c.add(lab)
+            Hc.append(h)
+            Lc.append(lab)
+        fig.legend(
+            Hc, Lc, loc="lower left", bbox_to_anchor=(0.70, 0.745),
+            fontsize=4.4, ncol=3, frameon=False, handletextpad=0.25,
+            columnspacing=0.7, borderaxespad=0.0, handlelength=1.0,
+        )
+    # Clear any axes-level legend that would sit on data.
+    leg = ax_c.get_legend()
+    if leg is not None:
+        leg.remove()
 
     # --- d: HD polar error ---
     hd = err[
@@ -517,20 +578,19 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
     theta = np.deg2rad(med) if np.isfinite(med) else 0.0
     ax_d.plot([0, theta], [0, 1], color="#c83a39", lw=1.4)
     ax_d.set_yticklabels([])
-    ax_d.set_title(f"median {med:.0f}°", fontsize=6)
-    head(ax_d, "d", "HD polar error")
+    # Drop the 180° tick so it cannot collide with the median callout.
+    ax_d.set_thetagrids([0, 90, 270], ["0°", "90°", "270°"])
+    ax_d.tick_params(labelsize=5)
+    fig.text(0.17, 0.268, f"median {med:.0f}°", fontsize=5.5, ha="center", va="top", color="#52514e")
 
     # --- e: confusions ---
-    for ax, tgt, letter in (
-        (ax_e1, "wall_distance_bin", "e"),
-        (ax_e2, "movement_state", ""),
-    ):
+    for ax, tgt in ((ax_e1, "wall_distance_bin"), (ax_e2, "movement_state")):
         cm = _mean_confusion(sessions, tgt, method="raw")
         if cm is None:
             ax.axis("off")
-            ax.set_title(f"{TARGET_LABEL.get(tgt, tgt)}\n(no confusion)", fontsize=6)
+            ax.set_title(f"{TARGET_LABEL.get(tgt, tgt)}\n(no confusion)", fontsize=5.5, pad=2)
             continue
-        im = ax.imshow(cm, cmap="Blues", vmin=0, vmax=1, aspect="equal")
+        ax.imshow(cm, cmap="Blues", vmin=0, vmax=1, aspect="equal")
         n = cm.shape[0]
         ax.set_xticks(range(n))
         ax.set_yticks(range(n))
@@ -538,12 +598,15 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
         if len(labs) == n:
             ax.set_xticklabels(labs, fontsize=5)
             ax.set_yticklabels(labs, fontsize=5)
-        ba = float(np.trace(cm) / n)  # rough
+        else:
+            ax.tick_params(labelsize=5)
+        ba = float(np.trace(cm) / n)
         chance = 1.0 / n
         nums[f"ba_{tgt}"] = ba
-        ax.set_title(f"{TARGET_LABEL.get(tgt, tgt)}\nBA≈{ba:.2f}  chance={chance:.2f}", fontsize=5.5)
-        if letter:
-            head(ax, letter, "Confusions (row-norm; animal-mean raw+EMA)")
+        ax.set_title(
+            f"{TARGET_LABEL.get(tgt, tgt)}  BA≈{ba:.2f} (chance {chance:.2f})",
+            fontsize=5.2, pad=3,
+        )
 
     # --- f: selected tau per target ---
     tau = pd.read_csv(PB_DATA / "data_tau_median.csv")
@@ -558,15 +621,21 @@ def fig8(out: Path, *, anon: bool = False) -> dict:
         y = len(TARGET_ORDER) - 1 - i
         ax_f.plot([val], [y], "o", color="#0b0b0b", ms=4)
         ys.append(y)
-        labs.append(TARGET_LABEL.get(tgt, tgt))
+        labs.append({
+            "distance_to_wall": "Wall dist.",
+            "speed": "Speed 250",
+            "acceleration": "Accel.",
+            "head_direction": "HD",
+            "wall_distance_bin": "Wall bin",
+            "movement_state": "Move",
+        }.get(tgt, TARGET_LABEL.get(tgt, tgt)))
     ax_f.set_yticks(ys)
-    ax_f.set_yticklabels(labs, fontsize=5.5)
+    ax_f.set_yticklabels(labs, fontsize=5)
     ax_f.set_xscale("log")
-    ax_f.set_xlabel("EMA τ (s)")
-    head(ax_f, "f", "Selected EMA τ")
+    ax_f.set_xlabel("EMA τ (s)", fontsize=5.5, labelpad=2)
+    ax_f.tick_params(labelsize=5)
 
     # --- g: example traces ---
-    head(ax_g, "g", "Example traces (one row / behaviour)")
     _plot_example_traces_dense(ax_g, nums)
 
     save_fig(fig, out, "Fig8_behaviours")

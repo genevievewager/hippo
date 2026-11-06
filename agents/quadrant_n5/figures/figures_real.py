@@ -1188,11 +1188,13 @@ def fig4(D, out, **kw):
     Xr, Xk = _wide(D, "ridge"), _wide(D, "knn")
     Xkb = _knn_best_wide(D, value="norm" if norm else "cm")
     reps = [r for r in REPS_REAL if not r.endswith("_smooth") and r != "gpfa_causal"]
-    fig = plt.figure(figsize=(W_FULL, 80 * MM))
+    # Extra height so panel heads / stats sit above axes (never inside data).
+    fig = plt.figure(figsize=(W_FULL, 92 * MM))
 
     # a -- Ridge vs kNN (filled = Ridge-selected d; open diamond = kNN-best d)
-    ax = fig.add_axes([0.08, 0.18, 0.28, 0.66])
-    head_fig(fig, 0.0, 0.93, "a", "Readout: linear (Ridge) vs nonlinear (kNN)")
+    # Narrower axes so the centre legend cannot sit on data points.
+    ax = fig.add_axes([0.10, 0.24, 0.26, 0.54])
+    head_fig(fig, 0.0, 0.955, "a", "Readout: linear (Ridge) vs nonlinear (kNN)")
     vals = np.concatenate([
         Xr[reps].values.ravel(), Xk[reps].values.ravel(), Xkb[reps].values.ravel(),
     ])
@@ -1207,9 +1209,9 @@ def fig4(D, out, **kw):
                        edgecolor=EDGE[rep], lw=0.7, zorder=4)
     ax.set_xlim(lo, hi); ax.set_ylim(lo, hi); ax.set_aspect("equal")
     unit = "normalized error" if norm else "cm"
-    ax.set_xlabel(f"Ridge ({unit})"); ax.set_ylabel(f"kNN ({unit})")
-    ax.text(hi - 0.01 * (hi - lo), lo + 0.03 * (hi - lo), "below diagonal: kNN lower", fontsize=5.4, color=INK2,
-            ha="right")
+    ax.set_xlabel(f"Ridge ({unit})")
+    ax.set_ylabel(f"kNN ({unit})", labelpad=4)
+    # Annotation outside the data box (above axes), not over points.
     g = (Xr - Xk)
     gb = (Xr - Xkb)
     show = [r for r in ("raw", "pca", "dm", "lds") if r in g]
@@ -1217,10 +1219,14 @@ def fig4(D, out, **kw):
     gbtxt = "; ".join(
         f"{SHORT[r]} {gb[r].mean():+.3f}" for r in show if r in KNN_BEST_METHODS and gb[r].notna().any()
     )
-    ax.text(0.03, 0.97,
-            f"Ridge - kNN @ Ridge-sel d:\n{gtxt}\n"
-            f"Ridge - kNN-best d (descriptive):\n{gbtxt}",
-            transform=ax.transAxes, fontsize=4.8, color=INK2, va="top", linespacing=1.25)
+    ax.text(
+        0.0, 1.14,
+        f"Ridge − kNN @ Ridge-sel d: {gtxt}\n"
+        f"Ridge − kNN-best d (descriptive): {gbtxt}\n"
+        f"Below diagonal: kNN lower.",
+        transform=ax.transAxes, fontsize=4.8, color=INK2, va="bottom", ha="left",
+        linespacing=1.25, clip_on=False,
+    )
     hs = [Line2D([], [], marker=MRK[r], ls="", mfc=_mfc(r), mec=EDGE[r], ms=3.6, label=SHORT[r]) for r in reps]
     hs += [
         Line2D([], [], marker="o", ls="", mfc=INK2, mec=INK2, ms=3.2,
@@ -1228,13 +1234,13 @@ def fig4(D, out, **kw):
         Line2D([], [], marker="D", ls="", mfc="white", mec=INK2, ms=3.2,
                label="kNN-best d (descriptive, chosen on test)"),
     ]
-    # gap between panels: keep clear of axes
-    fig.legend(handles=hs, loc="center left", bbox_to_anchor=(0.40, 0.52), fontsize=5.2,
-               handletextpad=0.2, labelspacing=0.35, frameon=False)
+    # Legend in the wide centre gutter (axes a ends ~0.36; b starts ~0.74).
+    fig.legend(handles=hs, loc="center left", bbox_to_anchor=(0.395, 0.52), fontsize=4.5,
+               ncol=1, handletextpad=0.35, labelspacing=0.7, handlelength=1.3, frameon=False)
 
-    # b -- LDS - Raw+hist by readout
-    ax = fig.add_axes([0.68, 0.18, 0.28, 0.66])
-    head_fig(fig, 0.60, 0.93, "b", "Dynamics beyond history: LDS - Raw+hist")
+    # b -- LDS - Raw+hist by readout (left margin wide enough for ylabel)
+    ax = fig.add_axes([0.74, 0.24, 0.22, 0.54])
+    head_fig(fig, 0.62, 0.955, "b", "Dynamics beyond history: LDS − Raw+hist")
     allv = []
     for xpos, (dec, X) in enumerate((("Ridge", Xr), ("kNN", Xk))):
         v = (X["lds"] - X["raw_lag"]).dropna().values
@@ -1243,16 +1249,16 @@ def fig4(D, out, **kw):
                    facecolor=COL["lds"], edgecolor=EDGE["lds"], lw=0.55, zorder=3)
         ax.plot([xpos - 0.25, xpos + 0.25], [v.mean()] * 2, color=INK, lw=1.3, zorder=4)
         k = neg(v)
-        ax.text(xpos, 1.02, f"{k}/{len(v)} < 0\nmean {v.mean():+.3f}", transform=ax.get_xaxis_transform(),
-                ha="center", va="bottom", fontsize=5.8, color=INK if k in (0, len(v)) else MUTED)
+        # Annotations well above the axes box.
+        ax.text(xpos, 1.12, f"{k}/{len(v)} < 0\nmean {v.mean():+.3f}", transform=ax.get_xaxis_transform(),
+                ha="center", va="bottom", fontsize=5.4, color=INK if k in (0, len(v)) else MUTED,
+                clip_on=False)
     ax.axhline(0, color=INK2, lw=0.6)
     ax.set_xticks([0, 1], ["Ridge", "kNN"]); ax.set_xlim(-0.6, 1.6)
     pad = 0.04
     ax.set_ylim(min(allv + [0]) - pad, max(allv + [0]) + pad)
-    ax.set_ylabel(f"LDS - Raw+hist ({unit})")
-    ax.text(-0.22, 0.5, "<- LDS lower", transform=ax.transAxes, rotation=90,
-            va="center", ha="center", fontsize=5.5, color=INK2)
-    _note(fig, 0.02, 0.045, f"N = {nA} animals; DM, Isomap, GPFA-off on d <= 20 grid. The simulated ground-truth vs sorted "
+    ax.set_ylabel(f"LDS − Raw+hist ({unit})\n(negative = LDS lower)", labelpad=8)
+    _note(fig, 0.02, 0.04, f"N = {nA} animals; DM, Isomap, GPFA-off on d <= 20 grid. The simulated ground-truth vs sorted "
           "comparison has no real-data counterpart (single spike source).", fs=5.2)
     save(fig, out, "Fig4_mechanism")
 
