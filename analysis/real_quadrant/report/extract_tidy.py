@@ -39,6 +39,7 @@ REPS_REAL = [
     "raw", "raw_smooth", "raw_lag",
     "pca", "pca_smooth", "dm", "dm_smooth",
     "lds", "lds_smooth", "isomap", "isomap_lds", "isomap_lds_smooth",
+    "kalman_raw", "kalman_pca",
     "gpfa_causal", "gpfa",
 ]
 GRID20_FORCE = {
@@ -405,6 +406,16 @@ def _json_method_key(logical: str, grid_mode: str) -> str:
     return logical
 
 
+def _is_failed_payload(rec: dict[str, Any] | None) -> bool:
+    if not rec or not isinstance(rec, dict):
+        return True
+    if rec.get("status") in ("failed", "skipped", "FAIL"):
+        return True
+    if rec.get("error") and rec.get("ridge") is None and rec.get("ridge_median_cm") is None:
+        return True
+    return False
+
+
 def build_contrasts(cohort: dict[str, Any], animals: list[str]) -> pd.DataFrame:
     """Planned contrasts from session reports with matched grid arms.
 
@@ -418,19 +429,61 @@ def build_contrasts(cohort: dict[str, Any], animals: list[str]) -> pd.DataFrame:
     # per (seed, logical_key_resolved) lists of ridge_norm / knn_norm
     store: dict[tuple[int, str, str], list[float]] = {}  # (seed, resolved, dec) -> vals
 
+    def _resolve_rec(session: str, by: dict[str, Any], key: str) -> dict[str, Any] | None:
+        """Prefer session_report row; fall back to per-method JSON (grid20 arms)."""
+        rec = by.get(key)
+        if rec and rec.get("status") in (None, "ok") and rec.get("ridge_median_cm") is not None:
+            return rec
+        path = ROOM / session / f"{key}.json"
+        if not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text())
+        except Exception:
+            return None
+        if _is_failed_payload(payload):
+            return None
+        ridge = (payload.get("ridge") or {}).get("median")
+        knn = (payload.get("knn") or {}).get("median")
+        if ridge is None:
+            return None
+        return {
+            "method": key,
+            "status": "ok",
+            "selected_d": payload.get("primary_d"),
+            "ridge_median_cm": float(ridge),
+            "knn_median_cm": float(knn) if knn is not None else None,
+        }
+
     for sel in cohort["selected_sessions"]:
         session, animal = sel["session"], sel["animal"]
         seed = animal_ix[animal]
         report = _session_report(session)
         floor = float(report["floor_median_cm"])
         by = {m["method"]: m for m in report["methods"]}
-        for a, b, _lab, grid_mode in list(CONTRASTS_R2) + list(CONTRASTS_MECH):
+        # Always cache grid20 pca/lds for the descriptive interaction.
+        needed = list(CONTRASTS_R2) + list(CONTRASTS_MECH) + [
+            ("pca", "lds", "preload", "grid20"),
+            ("isomap", "isomap_lds", "preload", "grid20"),
+        ]
+        for a, b, _lab, grid_mode in needed:
             for logical in (a, b):
                 key = _json_method_key(logical, grid_mode)
                 # also store under a composite so we can look up (logical, grid_mode)
-                rec = by.get(key)
-                if not rec or rec.get("status") not in (None, "ok"):
-                    continue
+                rec = _resolve_rec(session, by, key)
+                if not rec:
+                    # Smooth grid20 arms may only exist as final smooth + grid20 base
+                    if logical.endswith("_smooth") and grid_mode == "grid20":
+                        base = logical.replace("_smooth", "")
+                        base_key = _json_method_key(base, "grid20")
+                        base_rec = _resolve_rec(session, by, base_key)
+                        smooth_rec = by.get(logical)
+                        if base_rec and smooth_rec and smooth_rec.get("status") in (None, "ok"):
+                            # Use smoothed score as-is (tau selected on final d); matched
+                            # grid20 comparison is descriptive for smooth arms.
+                            rec = smooth_rec
+                    if not rec:
+                        continue
                 ridge = rec.get("ridge_median_cm")
                 knn = rec.get("knn_median_cm")
                 if ridge is not None and floor > 0:
@@ -458,6 +511,40 @@ def build_contrasts(cohort: dict[str, Any], animals: list[str]) -> pd.DataFrame:
                     seed=seed, contrast=f"{a} - {b}", label=label,
                     grid_mode=grid_mode, decoder=dec,
                     delta=float(va - vb), a=a, b=b, a_val=va, b_val=vb,
+                ))
+
+    # Descriptive interaction: (isomap_lds − isomap) − (lds − pca) at grid20
+    from analysis.real_quadrant.report2_contrasts_spec import CONTRASTS_DESCRIPTIVE
+    for _left, _right, label, grid_mode in CONTRASTS_DESCRIPTIVE:
+        for seed in range(len(animals)):
+            for dec in ("ridge",):
+                iso = store.get((seed, f"isomap_lds@{grid_mode}", dec))
+                ism = store.get((seed, f"isomap@{grid_mode}", dec))
+                # lds/pca may be stored under final for primary contrasts; also try grid20
+                lds = store.get((seed, f"lds@{grid_mode}", dec)) or store.get(
+                    (seed, "lds@final", dec)
+                )
+                pca = store.get((seed, f"pca@{grid_mode}", dec)) or store.get(
+                    (seed, "pca@final", dec)
+                )
+                # Ensure grid20 lds/pca were loaded into store even if not in R2 list
+                if not lds or not pca:
+                    continue
+                if not iso or not ism:
+                    continue
+                d_iso = float(np.mean(iso)) - float(np.mean(ism))
+                d_lin = float(np.mean(lds)) - float(np.mean(pca))
+                rows.append(dict(
+                    seed=seed,
+                    contrast="(isomap_lds - isomap) - (lds - pca)",
+                    label=label,
+                    grid_mode=grid_mode,
+                    decoder=dec,
+                    delta=float(d_iso - d_lin),
+                    a="isomap_lds_minus_isomap",
+                    b="lds_minus_pca",
+                    a_val=d_iso,
+                    b_val=d_lin,
                 ))
     return pd.DataFrame(rows)
 
@@ -756,7 +843,7 @@ def write_all(out_dir: Path, *, anon: bool = False) -> dict[str, Any]:
     codes = {a: (chr(ord("A") + i) if anon else a) for i, a in enumerate(animals)}
     sess_codes = {}
     for i, sel in enumerate(cohort["selected_sessions"]):
-        sess_codes[sel["session"]] = f"S{i + 1}" if anon else sel["session"]
+        sess_codes[sel["session"]] = f"S{i + 1:02d}" if anon else sel["session"]
 
     example = pick_example_session(cohort)
     ex_session = example["session"]

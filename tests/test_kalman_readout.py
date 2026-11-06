@@ -1,0 +1,85 @@
+"""Synthetic tests for kalman_readout (V2_PLAN §13)."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from realtime.dynamic_latents.kalman_readout import (
+    build_kinematic_state,
+    fit_kalman_readout,
+)
+
+
+def _sim_kinematic_obs(
+    n: int = 600,
+    *,
+    seed: int = 0,
+    n_obs: int = 12,
+    noise: float = 0.15,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Linear kinematic state observed through a fixed H plus noise."""
+    rng = np.random.default_rng(seed)
+    dt = 0.05
+    times = np.arange(n) * dt
+    # Nearly constant-velocity with mild process noise
+    A_true = np.array([
+        [1, 0, dt, 0],
+        [0, 1, 0, dt],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+    ], float)
+    s = np.zeros((n, 4))
+    s[0] = np.array([10.0, 10.0, 2.0, -1.5])
+    for t in range(1, n):
+        s[t] = A_true @ s[t - 1] + rng.normal(0, [0.02, 0.02, 0.05, 0.05])
+    H = rng.normal(size=(n_obs, 4))
+    Y = s @ H.T + noise * rng.normal(size=(n, n_obs))
+    return Y, s[:, :2], times
+
+
+def test_build_kinematic_state_velocity():
+    times = np.arange(5) * 0.05
+    xy = np.column_stack([times * 2.0, np.zeros(5)])
+    s = build_kinematic_state(xy, times, dt_nominal=0.05)
+    assert s.shape == (5, 4)
+    np.testing.assert_allclose(s[1:, 2], 2.0, atol=1e-9)
+
+
+def test_kalman_readout_recovers_position_better_than_chance():
+    Y, xy, times = _sim_kinematic_obs(n=700, seed=3)
+    train = np.zeros(len(Y), dtype=bool)
+    train[:450] = True
+    eval_mask = ~train
+    model = fit_kalman_readout(Y, xy, times, train, dt=0.05)
+    pred = model.filter_xy(Y, times)
+    err = np.median(np.linalg.norm(pred[eval_mask] - xy[eval_mask], axis=1))
+    floor = np.median(
+        np.linalg.norm(xy[eval_mask] - xy[train].mean(axis=0), axis=1)
+    )
+    assert err < 0.55 * floor
+
+
+def test_kalman_readout_future_shift_does_not_help():
+    """A5-style: shifting observations forward should not improve eval error."""
+    Y, xy, times = _sim_kinematic_obs(n=700, seed=11)
+    train = np.zeros(len(Y), dtype=bool)
+    train[:450] = True
+    eval_mask = ~train
+    model = fit_kalman_readout(Y, xy, times, train, dt=0.05)
+    pred0 = model.filter_xy(Y, times)
+    err0 = np.median(np.linalg.norm(pred0[eval_mask] - xy[eval_mask], axis=1))
+    Y_fut = np.roll(Y, -5, axis=0)  # observe the future
+    pred_f = model.filter_xy(Y_fut, times)
+    err_f = np.median(np.linalg.norm(pred_f[eval_mask] - xy[eval_mask], axis=1))
+    # Causal model should not improve when fed future obs (allow tiny noise)
+    assert err_f >= err0 * 0.95
+
+
+def test_a9_latency_measurable():
+    Y, xy, times = _sim_kinematic_obs(n=200, seed=1, n_obs=8)
+    train = np.ones(len(Y), dtype=bool)
+    train[-40:] = False
+    model = fit_kalman_readout(Y, xy, times, train, dt=0.05)
+    lat = model.measure_step_latency_ms(Y, n_steps=50)
+    assert np.isfinite(lat["p50_ms"]) and np.isfinite(lat["p99_ms"])
+    assert lat["n_steps"] == 50

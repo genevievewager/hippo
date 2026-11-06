@@ -68,6 +68,10 @@ PRIMARY_CONTRASTS = (
     ("isomap_lds", "lds"),
     ("isomap_lds_smooth", "raw_smooth"),
     ("isomap_lds_smooth", "lds_smooth"),
+    # V2_PLAN §13 kalman_readout (pre-registered 2026-11-06)
+    ("kalman_raw", "raw_smooth"),
+    ("lds", "kalman_raw"),
+    ("kalman_raw", "raw_lag"),
 )
 # Secondary: original unsmoothed sim-report contrasts.
 SECONDARY_CONTRASTS = (
@@ -527,6 +531,7 @@ def _apply_session_posthoc(
     for key in (
         "raw", "raw_smooth", "raw_lag", "pca", "pca_smooth", "dm", "dm_smooth",
         "lds", "lds_smooth", "isomap", "isomap_lds", "isomap_lds_smooth",
+        "kalman_raw", "kalman_pca",
         "gpfa_causal", "gpfa",
     ):
         if key in method_rows:

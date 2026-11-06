@@ -21,6 +21,10 @@ CONTRASTS_R2 = (
     ("isomap_lds", "lds", "Isomap+LDS vs LDS", "grid20"),
     ("isomap_lds_smooth", "raw_smooth", "Isomap+LDS+EMA vs EMA", "grid20"),
     ("isomap_lds_smooth", "lds_smooth", "Isomap+LDS+EMA vs LDS+EMA", "grid20"),
+    # V2_PLAN §13 — dynamic readout on raw counts
+    ("kalman_raw", "raw_smooth", "Kalman readout vs EMA", "either"),
+    ("lds", "kalman_raw", "LDS Ridge vs Kalman readout", "either"),
+    ("kalman_raw", "raw_lag", "Kalman readout vs history", "either"),
 )
 
 # Secondary / mechanism (Fig4c)
