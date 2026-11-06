@@ -362,9 +362,16 @@ p-values), same stats convention as v1/v2.
 - **A5** (causal / leakage) on `isomap_lds` as for other causal methods.
 - **A13** two lines (null-at-chance integrity; observed below floor), same
   split reporting as other methods; cells at chance retained in primary.
-- **A9** latency: report **p50 / p99 per step** for the `isomap_lds`
-  transform path (Isomap OOS + Kalman filter step), same budget framing as
-  other methods.
+- **A9** latency: report **p50 / p99 per step** for the **full** `isomap_lds`
+  path = **Isomap OOS transform + Kalman filter update**, measured on each
+  session’s test block. OOS does **not** recompute all-pairs shortest paths;
+  it uses the **precomputed training geodesic matrix + kNN + kernel
+  projection**. The deployed path is that formula with an O(n_train·d)
+  KernelPCA projection (float-identical to sklearn; sklearn’s
+  `KernelPCA.transform` on the precomputed kernel was the ~100 ms bottleneck).
+  Do **not** report Kalman-on-cached-Isomap-coords as A9 (that skips the OOS
+  cost). Fig 5a shows the full-path number; caption states what was measured.
+  Same 50 ms budget framing as other methods.
 
 ### 12.6 Implementation / run order (post-commit)
 

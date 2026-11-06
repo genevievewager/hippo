@@ -799,6 +799,23 @@ class IsomapManifold(BaseEstimator, TransformerMixin):
             raise RuntimeError("IsomapManifold must be fit before transform")
         return self._encoder.transform(np.asarray(X, dtype=float))
 
+    def transform_sklearn(self, X: np.ndarray) -> np.ndarray:
+        """Reference sklearn Isomap OOS (A9 before)."""
+        if self._encoder is None:
+            raise RuntimeError("IsomapManifold must be fit before transform_sklearn")
+        return self._encoder.transform_sklearn(np.asarray(X, dtype=float))
+
+    def _transform_preprocess(self, X: np.ndarray) -> np.ndarray:
+        if self._encoder is None:
+            raise RuntimeError("IsomapManifold must be fit before preprocess")
+        return self._encoder._transform_preprocess(np.asarray(X, dtype=float))
+
+    @property
+    def isomap_(self):
+        if self._encoder is None:
+            return None
+        return self._encoder.isomap_
+
     def transform_one(self, x: np.ndarray) -> np.ndarray:
         """Apply the fitted Isomap out-of-sample map to one row. No refit."""
         return np.asarray(self.transform(np.asarray(x, dtype=float).reshape(1, -1))).ravel()

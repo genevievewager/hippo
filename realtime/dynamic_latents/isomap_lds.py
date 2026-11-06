@@ -195,8 +195,9 @@ class IsomapLDSEmbedding(BaseEstimator, TransformerMixin):
     def step(self, x_t: np.ndarray) -> np.ndarray:
         """Online step: Isomap OOS transform + Kalman filter.
 
-        Requires a fitted Isomap model (non-cache path). For cached Isomap
-        coordinates use :meth:`step_obs` on the precomputed OOS coords.
+        Requires a fitted Isomap model. Uses the deployed OOS path
+        (train geodesic + kNN + kernel projection) when available.
+        For cached-coord-only models use :meth:`step_obs`.
         """
         if self.lds_model_ is None:
             raise RuntimeError("IsomapLDSEmbedding must be fit before step")
@@ -210,50 +211,94 @@ class IsomapLDSEmbedding(BaseEstimator, TransformerMixin):
         ]
         return self.lds_model_.step(z_obs)
 
+    def step_sklearn(self, x_t: np.ndarray) -> np.ndarray:
+        """Reference step using sklearn Isomap.transform (A9 before)."""
+        if self.lds_model_ is None:
+            raise RuntimeError("IsomapLDSEmbedding must be fit before step_sklearn")
+        if self.isomap_model_ is None:
+            raise RuntimeError("step_sklearn needs fitted Isomap")
+        x_t = np.asarray(x_t, dtype=float).reshape(1, -1)
+        tf = getattr(self.isomap_model_, "transform_sklearn", None)
+        if tf is None:
+            # Fallback: temporarily call sklearn Isomap underneath if exposed.
+            iso = getattr(self.isomap_model_, "isomap_", None)
+            if iso is None:
+                raise RuntimeError("no sklearn Isomap transform available")
+            pre = self.isomap_model_._transform_preprocess(x_t)
+            z_obs = np.asarray(iso.transform(pre), dtype=float)[0, : self.n_components]
+        else:
+            z_obs = np.asarray(tf(x_t), dtype=float)[0, : self.n_components]
+        return self.lds_model_.step(z_obs)
+
     def measure_step_latency_ms(
         self,
         X: np.ndarray | None = None,
         *,
         n_steps: int = 500,
         warmup: int = 50,
+        path: str = "deploy",
+        indices: np.ndarray | None = None,
     ) -> dict[str, float]:
-        """p50 / p99 per-step ms (A9). Prefers full Isomap+Kalman when possible."""
+        """p50 / p99 per-step ms (A9).
+
+        A9 for ``isomap_lds`` is the **full** per-step cost: Isomap OOS
+        transform + Kalman update. ``path='deploy'`` uses the geodesic+kNN
+        +kernel-projection path (default). ``path='sklearn'`` times the
+        reference sklearn Isomap.transform (before). ``path='kalman_only'``
+        is diagnostic only and must not be reported as A9.
+        """
         import time as _time
 
         if self.lds_model_ is None:
             raise RuntimeError("measure_step_latency_ms requires a fitted model")
+        path = str(path)
         times: list[float] = []
-        if self.isomap_model_ is not None and X is not None:
-            X = np.asarray(X, dtype=float)
-            n = min(len(X), int(warmup) + int(n_steps))
-            if hasattr(self.lds_model_, "reset_state"):
-                self.lds_model_.reset_state()
-            for i in range(n):
-                t0 = _time.perf_counter()
-                self.step(X[i])
-                dt = (_time.perf_counter() - t0) * 1e3
-                if i >= int(warmup):
-                    times.append(dt)
-            path = "isomap_oos+kalman"
-        elif self.Z_iso_full_ is not None:
+        if path == "kalman_only":
+            if self.Z_iso_full_ is None:
+                raise RuntimeError("kalman_only needs Z_iso_full_")
             Z = np.asarray(self.Z_iso_full_, dtype=float)
-            n = min(len(Z), int(warmup) + int(n_steps))
+            if indices is not None:
+                idx = np.asarray(indices, dtype=int)
+            else:
+                idx = np.arange(min(len(Z), int(warmup) + int(n_steps)))
             if hasattr(self.lds_model_, "reset_state"):
                 self.lds_model_.reset_state()
-            for i in range(n):
+            for i, j in enumerate(idx):
                 t0 = _time.perf_counter()
-                self.step_obs(Z[i])
+                self.step_obs(Z[j])
                 dt = (_time.perf_counter() - t0) * 1e3
                 if i >= int(warmup):
                     times.append(dt)
-            path = "kalman_on_oos_isomap"
+            latency_path = "kalman_on_oos_isomap"
         else:
-            raise RuntimeError("no Isomap model or Z_iso_full_ for latency")
+            if self.isomap_model_ is None or X is None:
+                raise RuntimeError(
+                    "full-path A9 requires isomap_model_ and X "
+                    f"(got model={self.isomap_model_ is not None}, X={X is not None})"
+                )
+            X = np.asarray(X, dtype=float)
+            if indices is not None:
+                idx = np.asarray(indices, dtype=int)
+            else:
+                idx = np.arange(min(len(X), int(warmup) + int(n_steps)))
+            step_fn = self.step_sklearn if path == "sklearn" else self.step
+            if hasattr(self.lds_model_, "reset_state"):
+                self.lds_model_.reset_state()
+            for i, j in enumerate(idx):
+                t0 = _time.perf_counter()
+                step_fn(X[j])
+                dt = (_time.perf_counter() - t0) * 1e3
+                if i >= int(warmup):
+                    times.append(dt)
+            latency_path = (
+                "isomap_oos+kalman_sklearn" if path == "sklearn"
+                else "isomap_oos+kalman"
+            )
         arr = np.asarray(times, dtype=float)
         return {
             "step_ms_p50": float(np.median(arr)) if len(arr) else float("nan"),
             "step_ms_p99": float(np.quantile(arr, 0.99)) if len(arr) else float("nan"),
             "step_ms_max": float(np.max(arr)) if len(arr) else float("nan"),
             "n_steps_timed": int(len(arr)),
-            "latency_path": path,
+            "latency_path": latency_path,
         }

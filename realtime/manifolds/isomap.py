@@ -106,6 +106,9 @@ class IsomapManifoldEncoder(ManifoldEncoder):
         self.accepted_: bool = False
         self.n_features_in_: int | None = None
         self.train_component_mask_: np.ndarray | None = None
+        self._deploy_scaled_alphas_: np.ndarray | None = None
+        self._deploy_K_fit_rows_: np.ndarray | None = None
+        self._deploy_K_fit_all_: float | None = None
 
     # ------------------------------------------------------------------
     # Preprocessing
@@ -159,6 +162,9 @@ class IsomapManifoldEncoder(ManifoldEncoder):
         X_train = np.asarray(X_train, dtype=float)
         if X_train.ndim != 2:
             raise ValueError("X_train must be 2-D [n_times, n_units]")
+        self._deploy_scaled_alphas_ = None
+        self._deploy_K_fit_rows_ = None
+        self._deploy_K_fit_all_ = None
         X = self._fit_preprocess(X_train)
 
         n_samples = X.shape[0]
@@ -231,11 +237,61 @@ class IsomapManifoldEncoder(ManifoldEncoder):
         )
         return self
 
-    def transform(self, X: np.ndarray) -> np.ndarray:
+    def _ensure_deploy_cache(self) -> None:
+        """Cache KernelPCA projection factors for the deployed OOS path.
+
+        sklearn ``KernelPCA.transform`` on a precomputed Isomap kernel rebuilds
+        work proportional to the full training Gram and is ~100 ms/query here.
+        The deployed path uses the same centred kernel × scaled eigenvectors
+        (float-identical) with an O(n_train · d) matvec.
+        """
+        if self.isomap_ is None:
+            raise RuntimeError("IsomapManifoldEncoder must be fit before deploy cache")
+        if getattr(self, "_deploy_scaled_alphas_", None) is not None:
+            return
+        kpca = self.isomap_.kernel_pca_
+        centerer = kpca._centerer
+        ev = np.asarray(kpca.eigenvalues_, dtype=float)
+        alphas = np.asarray(kpca.eigenvectors_, dtype=float)
+        scaled = np.zeros_like(alphas)
+        nz = np.flatnonzero(ev > 0.0)
+        scaled[:, nz] = alphas[:, nz] / np.sqrt(ev[nz])
+        self._deploy_scaled_alphas_ = scaled
+        self._deploy_K_fit_rows_ = np.asarray(centerer.K_fit_rows_, dtype=float).ravel()
+        self._deploy_K_fit_all_ = float(centerer.K_fit_all_)
+
+    def transform_sklearn(self, X: np.ndarray) -> np.ndarray:
+        """Reference OOS transform via sklearn Isomap (slow KPCA path)."""
         if self.isomap_ is None:
             raise RuntimeError("IsomapManifoldEncoder must be fit before transform")
         X = self._transform_preprocess(X)
         return self.isomap_.transform(X)
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        """Deployed OOS: train geodesic matrix + kNN + kernel projection.
+
+        Does **not** recompute all-pairs shortest paths. Matches
+        :meth:`transform_sklearn` to float tolerance.
+        """
+        if self.isomap_ is None:
+            raise RuntimeError("IsomapManifoldEncoder must be fit before transform")
+        self._ensure_deploy_cache()
+        Xp = self._transform_preprocess(X)
+        iso = self.isomap_
+        distances, indices = iso.nbrs_.kneighbors(Xp, return_distance=True)
+        n_queries = int(distances.shape[0])
+        n_fit = int(iso.nbrs_.n_samples_fit_)
+        G = np.empty((n_queries, n_fit), dtype=float)
+        dist_matrix = iso.dist_matrix_
+        for i in range(n_queries):
+            G[i] = np.min(dist_matrix[indices[i]] + distances[i][:, None], axis=0)
+        # Same kernel as sklearn Isomap.transform before KernelPCA.
+        np.square(G, out=G)
+        G *= -0.5
+        K = G - self._deploy_K_fit_rows_
+        K -= K.mean(axis=1, keepdims=True)
+        K += self._deploy_K_fit_all_
+        return K @ self._deploy_scaled_alphas_
 
     def fit_transform(
         self,
