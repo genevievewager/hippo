@@ -375,10 +375,41 @@ def _phase_b_job(sel: dict[str, Any]) -> dict[str, Any]:
     """Worker entry: one session → phaseB result row (picklable)."""
     session = sel["session"]
     bridge = bool(sel.get("bridge", False))
+    methods = sel.get("methods")
+    merge = bool(sel.get("merge", False))
     t0 = time.perf_counter()
-    print(f"Phase B start {session} bridge={bridge}", flush=True)
+    print(
+        f"Phase B start {session} bridge={bridge} methods={methods} merge={merge}",
+        flush=True,
+    )
     try:
-        rec = run_session_phase_b(session, bridge=bridge)
+        out_path = _phase_b_out(session) / "phaseB_results.json"
+        prior = None
+        if merge and methods and out_path.is_file():
+            prior = json.loads(out_path.read_text())
+        rec = run_session_phase_b(
+            session, bridge=bridge, methods=methods,
+        )
+        if merge and methods and prior is not None:
+            # Preserve prior by_method entries; only replace requested methods.
+            prior_bm = dict(prior.get("by_method") or {})
+            new_bm = dict(rec.get("by_method") or {})
+            prior_bm.update(new_bm)
+            prior["by_method"] = prior_bm
+            prior_methods = list(prior.get("methods") or [])
+            for m in methods:
+                if m not in prior_methods:
+                    prior_methods.append(m)
+            prior["methods"] = prior_methods
+            prior["git_sha_phaseB"] = _git_sha()
+            prior["git_sha_phaseB_isomap_lds_amendment"] = _git_sha()
+            prior["merge_note"] = (
+                f"merged methods={list(methods)} into prior Phase B results"
+            )
+            out_path.write_text(
+                json.dumps(prior, indent=2, default=str) + "\n"
+            )
+            rec = prior
         ok = True
         err = None
     except Exception as exc:
@@ -398,6 +429,7 @@ def _phase_b_job(sel: dict[str, Any]) -> dict[str, Any]:
         "wall_s": wall,
         "git_sha_phaseB": _git_sha(),
         "git_sha_phaseA_latents": (rec or {}).get("git_sha_phaseA_latents"),
+        "methods": (rec or {}).get("methods"),
     }
 
 
@@ -408,6 +440,17 @@ def main(argv: list[str] | None = None) -> int:
                         help="First cohort session only.")
     parser.add_argument("--bridge", action="store_true",
                         help="Include v1-only bridge sessions.")
+    parser.add_argument(
+        "--methods",
+        type=str,
+        default=None,
+        help="Comma-separated method keys (default: all cached finals).",
+    )
+    parser.add_argument(
+        "--merge",
+        action="store_true",
+        help="Merge requested methods into existing phaseB_results.json.",
+    )
     parser.add_argument("--max-workers", type=int, default=1)
     parser.add_argument("--preflight-only", action="store_true",
                         help="Print config/shas/cohort and exit (no decode).")
@@ -456,6 +499,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.preflight_only:
         print("PREFLIGHT_OK", flush=True)
         return 0
+
+    methods = None
+    if args.methods:
+        methods = [m.strip() for m in args.methods.split(",") if m.strip()]
+    for sel in selected:
+        if methods is not None:
+            sel["methods"] = list(methods)
+        sel["merge"] = bool(args.merge)
 
     t0 = time.perf_counter()
     results: list[dict[str, Any]] = []
